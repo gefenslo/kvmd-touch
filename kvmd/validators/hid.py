@@ -65,3 +65,8 @@ def valid_hid_mouse_button(arg: Any) -> str:
 def valid_hid_mouse_delta(arg: Any) -> int:
     arg = valid_number(arg, name="Mouse delta")
     return MouseDelta.normalize(arg)
+
+
+@add_validator_magic(8)
+def valid_hid_touch_contact_id(arg: Any) -> int:
+    return int(valid_number(arg, min=0, max=1, name="Touch contact ID"))

@@ -161,6 +161,66 @@ class MouseWheelEvent(BaseEvent):
         assert MouseDelta.MIN <= self.delta_y <= MouseDelta.MAX
 
 
+# =====
+@dataclasses.dataclass(frozen=True)
+class TouchContactEvent:
+    # One finger slot inside a TouchEvent frame. Not a BaseEvent on its own --
+    # it only ever travels bundled inside a TouchEvent's `contacts` tuple.
+    contact_id: int  # 0 or 1 -- the digitizer has exactly two finger slots
+    tip: bool        # True while this finger is touching the screen
+    to_x: int
+    to_y: int
+    to_fixed_x: int = 0
+    to_fixed_y: int = 0
+
+    def __post_init__(self) -> None:
+        assert self.contact_id in (0, 1)
+        assert MouseRange.MIN <= self.to_x <= MouseRange.MAX
+        assert MouseRange.MIN <= self.to_y <= MouseRange.MAX
+        object.__setattr__(self, "to_fixed_x", MouseRange.remap(self.to_x, 0, MouseRange.MAX))
+        object.__setattr__(self, "to_fixed_y", MouseRange.remap(self.to_y, 0, MouseRange.MAX))
+
+
+@dataclasses.dataclass(frozen=True)
+class TouchEvent(BaseEvent):
+    # A full frame: the state of every finger slot that is currently down.
+    # A slot not present here has lifted -- see make_digitizer_report().
+    contacts: tuple[TouchContactEvent, ...]
+
+    def __post_init__(self) -> None:
+        assert len(self.contacts) <= 2
+        ids = [contact.contact_id for contact in self.contacts]
+        assert len(ids) == len(set(ids)), f"Duplicate contact_id in one touch frame: {self.contacts}"
+
+
+DIGITIZER_REPORT_LEN = 13  # 2 contacts * (id, tip, x_lo, x_hi, y_lo, y_hi) + contact_count
+DIGITIZER_MAX_CONTACTS = 2
+
+
+def make_digitizer_report(contacts: list[TouchContactEvent]) -> bytes:
+    # Mirrors VibiumDev/roadie's board/hid/digitizer.py Digitizer.touch() byte
+    # for byte (MIT licensed; also reimplemented in their internal/hid/gadget_report.go
+    # TouchReport() for the Linux-gadget path, which is the one we're following here).
+    #
+    # Both finger slots always carry their own identity (0 and 1) in every
+    # report, even when a slot isn't in `contacts`. That's deliberate: a slot
+    # missing from this call is how the host is told that finger lifted. If we
+    # zeroed an empty slot instead, both slots would claim to be contact 0,
+    # and the host would read that as "contact 0 moved, contact 1 is still
+    # down" -- a stuck finger the host never finds out lifted.
+    assert len(contacts) <= DIGITIZER_MAX_CONTACTS
+    report = bytearray(DIGITIZER_REPORT_LEN)
+    report[6] = 1  # Slot 1's identity, for when slot 1 isn't in this frame
+    for contact in contacts:
+        off = contact.contact_id * 6
+        report[off] = contact.contact_id
+        report[off + 1] = (1 if contact.tip else 0)
+        struct.pack_into("<H", report, off + 2, contact.to_fixed_x)
+        struct.pack_into("<H", report, off + 4, contact.to_fixed_y)
+    report[12] = len(contacts)
+    return bytes(report)
+
+
 def make_mouse_report(
     absolute: bool,
     buttons: int,

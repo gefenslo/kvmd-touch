@@ -217,6 +217,21 @@ class BaseHid(BasePlugin):  # pylint: disable=too-many-instance-attributes
 
     # =====
 
+    def send_touch_event(self, contacts: Iterable[tuple[int, bool, int, int]]) -> None:
+        # contacts: (contact_id [0 or 1], tip [finger down], to_x, to_y),
+        # to_x/to_y in the same -32768..32767 client range as mouse coordinates.
+        # A finger not present in `contacts` is one that has lifted.
+        self._send_touch_event(tuple(contacts))
+        self.__bump_activity()
+
+    def _send_touch_event(self, contacts: Iterable[tuple[int, bool, int, int]]) -> None:
+        # No-op default (like _send_mouse_move_event/_send_mouse_relative_event above):
+        # HID backends that don't implement a digitizer (serial, ch9329, Bluetooth, ...)
+        # just ignore touch events instead of crashing.
+        _ = contacts  # XXX: NotImplementedError
+
+    # =====
+
     def clear_events(self) -> None:
         self._clear_events()  # Don't bump activity here
 

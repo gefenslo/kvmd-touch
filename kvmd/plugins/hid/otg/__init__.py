@@ -24,6 +24,7 @@ import asyncio
 import copy
 
 from typing import AsyncGenerator
+from typing import Iterable
 
 from .... import aiomulti
 
@@ -39,6 +40,7 @@ from .. import BaseHid
 
 from .keyboard import KeyboardProcess
 from .mouse import MouseProcess
+from .digitizer import DigitizerProcess
 
 
 # =====
@@ -82,6 +84,10 @@ class Plugin(BaseHid):  # pylint: disable=too-many-instance-attributes
                 # но так было проще реализовать переключение режимов
                 self.__mouses["usb_win98"] = self.__mouses["usb"]
 
+        self.__digitizer_proc: (DigitizerProcess | None) = None
+        if c.digitizer.device:
+            self.__digitizer_proc = DigitizerProcess(**make_kwargs(c.digitizer))
+
         self._set_jiggler_absolute(self.__mouse_current.is_absolute())
 
     @classmethod
@@ -111,6 +117,12 @@ class Plugin(BaseHid):  # pylint: disable=too-many-instance-attributes
                 # Also no absolute_win98_fix
                 "horizontal_wheel": Option(True, type=valid_bool),
             },
+            "digitizer": {
+                "device":         Option("", type=valid_abs_path, if_empty=""),
+                "select_timeout": Option(0.1, type=valid_float_f01),
+                "queue_timeout":  Option(0.1, type=valid_float_f01),
+                "write_retries":  Option(150, type=valid_int_f1),
+            },
             "noop": Option(False, type=valid_bool),
             **super().get_plugin_options(),
         }
@@ -120,10 +132,13 @@ class Plugin(BaseHid):  # pylint: disable=too-many-instance-attributes
         self.__mouse_proc.start()
         if self.__mouse_alt_proc:
             self.__mouse_alt_proc.start()
+        if self.__digitizer_proc:
+            self.__digitizer_proc.start()
 
     async def get_state(self) -> dict:
         keyboard_state = await self.__keyboard_proc.get_state()
         mouse_state = await self.__mouse_current.get_state()
+        digitizer_state = ((await self.__digitizer_proc.get_state()) if self.__digitizer_proc else {"online": False})
         return {
             "enabled": True,
             "online": True,
@@ -144,6 +159,10 @@ class Plugin(BaseHid):  # pylint: disable=too-many-instance-attributes
                     "active": self.__get_current_mouse_mode(),
                 },
                 **mouse_state,
+            },
+            "digitizer": {
+                "enabled": (self.__digitizer_proc is not None),
+                "online": digitizer_state["online"],
             },
             **self._get_jiggler_state(),
         }
@@ -166,6 +185,8 @@ class Plugin(BaseHid):  # pylint: disable=too-many-instance-attributes
         self.__mouse_proc.send_reset_event()
         if self.__mouse_alt_proc:
             self.__mouse_alt_proc.send_reset_event()
+        if self.__digitizer_proc:
+            self.__digitizer_proc.send_reset_event()
 
     async def cleanup(self) -> None:
         coros = [
@@ -174,6 +195,8 @@ class Plugin(BaseHid):  # pylint: disable=too-many-instance-attributes
         ]
         if self.__mouse_alt_proc:
             coros.append(self.__mouse_alt_proc.cleanup())
+        if self.__digitizer_proc:
+            coros.append(self.__digitizer_proc.cleanup())
         await asyncio.gather(*coros)
 
     # =====
@@ -211,11 +234,17 @@ class Plugin(BaseHid):  # pylint: disable=too-many-instance-attributes
     def _send_mouse_wheel_event(self, delta_x: int, delta_y: int) -> None:
         self.__mouse_current.send_wheel_event(delta_x, delta_y)
 
+    def _send_touch_event(self, contacts: Iterable[tuple[int, bool, int, int]]) -> None:
+        if self.__digitizer_proc:
+            self.__digitizer_proc.send_touch_event(contacts)
+
     def _clear_events(self) -> None:
         self.__keyboard_proc.send_clear_event()
         self.__mouse_proc.send_clear_event()
         if self.__mouse_alt_proc:
             self.__mouse_alt_proc.send_clear_event()
+        if self.__digitizer_proc:
+            self.__digitizer_proc.send_clear_event()
 
     # =====
 

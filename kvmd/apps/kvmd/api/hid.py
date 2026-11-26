@@ -59,6 +59,7 @@ from ....validators.hid import valid_hid_key
 from ....validators.hid import valid_hid_mouse_move
 from ....validators.hid import valid_hid_mouse_button
 from ....validators.hid import valid_hid_mouse_delta
+from ....validators.hid import valid_hid_touch_contact_id
 
 
 # =====
@@ -265,6 +266,24 @@ class HidApi:
     @exposed_ws("mouse_wheel")
     async def __ws_mouse_wheel_handler(self, _: WsSession, event: dict) -> None:
         self.__process_ws_delta_event(event, self.__hid.send_mouse_wheel_events)
+
+    @exposed_ws("touch")
+    async def __ws_touch_handler(self, _: WsSession, event: dict) -> None:
+        # event = {"contacts": [{"id": 0, "tip": true, "x": ..., "y": ...}, ...]}
+        # A slot not present in "contacts" is a finger that has lifted.
+        try:
+            contacts = [
+                (
+                    valid_hid_touch_contact_id(contact["id"]),
+                    valid_bool(contact["tip"]),
+                    valid_hid_mouse_move(contact["x"]),
+                    valid_hid_mouse_move(contact["y"]),
+                )
+                for contact in event["contacts"]
+            ]
+        except Exception:
+            return
+        self.__hid.send_touch_event(contacts)
 
     def __process_ws_delta_event(self, event: dict, handler: Callable[[Iterable[tuple[int, int]], bool], None]) -> None:
         try:
