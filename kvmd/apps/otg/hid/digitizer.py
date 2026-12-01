@@ -42,6 +42,31 @@ def make_digitizer_hid() -> Hid:
     # (gadget/hid/touch.desc, MIT licensed), with the Report ID left out:
     # like our other HID functions, the digitizer gets its own USB interface
     # here, so there's nothing for a Report ID to disambiguate between.
+    #
+    # The report packing in kvmd/plugins/hid/otg/events.py was also modeled on roadie
+    # (internal/hid/gadget_report.go). The license of roadie:
+    #
+    #   MIT License
+    #
+    #   Copyright (c) 2026 Vibium
+    #
+    #   Permission is hereby granted, free of charge, to any person obtaining a copy
+    #   of this software and associated documentation files (the "Software"), to deal
+    #   in the Software without restriction, including without limitation the rights
+    #   to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+    #   copies of the Software, and to permit persons to whom the Software is
+    #   furnished to do so, subject to the following conditions:
+    #
+    #   The above copyright notice and this permission notice shall be included in all
+    #   copies or substantial portions of the Software.
+    #
+    #   THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    #   IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    #   FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    #   AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    #   LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+    #   OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+    #   SOFTWARE.
     return Hid(
         protocol=0,  # None protocol
         subclass=0,  # No subclass
