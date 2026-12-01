@@ -4,8 +4,18 @@
 
 **הסקריפטים לא נבדקו על PiKVM אמיתי, והמגע לא נבדק על טלפון.**
 
-- הוראות: [device-test-4.189/README.md](device-test-4.189/README.md)
-- בדיקות מגע מהדפדפן: `console-tests.js`
+## קבצים להורדה, בלי Git
+| קובץ | למה |
+|---|---|
+| `touch-test-4.189.tar.gz` | הערכה, מועתקת למכשיר כמו שהיא |
+| `touch-test-4.189.tar.gz.sha256` | בדיקת שלמות אחרי ההעברה |
+| `console-tests.js` | בדיקות מגע מהדפדפן |
+| `touch-test-README.pdf` | ההוראות המלאות, להדפסה |
+
+ההוראות המלאות: [device-test-4.189/README.md](device-test-4.189/README.md).
+
+## עוד
+- התיקייה `device-test-4.189` היא התוכן של הערכה, בלי הוראות. הארכיון נבנה ממנה.
 - הקוד המלא: ענף `touch-4.189`. הגרסה הנקייה להשוואה: ענף `base-4.189`.
 
 מבוסס על [pikvm/kvmd](https://github.com/pikvm/kvmd), ברישיון GPLv3 (ראו `LICENSE`).
