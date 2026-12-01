@@ -104,22 +104,37 @@ class BaseDeviceProcess:  # pylint: disable=too-many-instance-attributes
                         for report in self._process_event(event):
                             retries = self.__write_retries
                             if self.__ensure_device():
-                                if self.__write_report(report):
-                                    retries = 0
+                                if self.__send_report(report):
+                                    (report, retries) = self.__get_followup()
                         continue
 
                     # Повторение последнего репорта до победного или пока не кончатся попытки
-                    if retries > 0 and self.__ensure_device():
-                        if self.__write_report(report):
+                    if retries > 0:
+                        report = self._get_next_report(report)
+                        if not report:  # Nothing to repeat anymore
                             retries = 0
-                        else:
-                            retries -= 1
+                        elif self.__ensure_device():
+                            if self.__send_report(report):
+                                (report, retries) = self.__get_followup()
+                            else:
+                                retries -= 1
 
             except Exception:
                 self.__logger.exception("Unexpected HID-%s error", self.__name)
                 time.sleep(1)
 
         self.__close_device()
+
+    def __send_report(self, report: bytes) -> bool:
+        if self.__write_report(report):
+            self._process_sent_report(report)
+            return True
+        return False
+
+    def __get_followup(self) -> tuple[bytes, int]:
+        # Called only after a successful write, which also grants new retries
+        report = self._get_next_report(b"")
+        return (report, (self.__write_retries if report else 0))
 
     async def get_state(self) -> dict:
         return (await self.__state_flags.get())
@@ -134,6 +149,17 @@ class BaseDeviceProcess:  # pylint: disable=too-many-instance-attributes
 
     def _process_read_report(self, report: bytes) -> None:
         pass
+
+    def _process_sent_report(self, report: bytes) -> None:
+        # The subprocess has written this report to the device
+        pass
+
+    def _get_next_report(self, failed: bytes) -> bytes:
+        # What to write now: asked before each retry of a failed report, and after
+        # a successful write with failed=b"". An empty result means nothing.
+        # By default the failed report is repeated as is, which is enough
+        # when every report carries the whole state of the device.
+        return failed
 
     def _update_state(self, **kwargs: bool) -> None:
         assert "online" not in kwargs

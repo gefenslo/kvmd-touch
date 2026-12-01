@@ -50,7 +50,7 @@ from .. import get_plugin_class
 
 
 # =====
-class BaseHid(BasePlugin):  # pylint: disable=too-many-instance-attributes
+class BaseHid(BasePlugin):  # pylint: disable=too-many-instance-attributes,too-many-public-methods
     def __init__(self, c: Section) -> None:
         super().__init__(c)
 

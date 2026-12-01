@@ -183,8 +183,8 @@ class TouchContactEvent:
 
 @dataclasses.dataclass(frozen=True)
 class TouchEvent(BaseEvent):
-    # A full frame: the state of every finger slot that is currently down.
-    # A slot not present here has lifted -- see make_digitizer_report().
+    # A full frame: the state of every finger that is currently down.
+    # A finger not present here has lifted -- see DigitizerState.
     contacts: tuple[TouchContactEvent, ...]
 
     def __post_init__(self) -> None:
@@ -197,22 +197,59 @@ DIGITIZER_REPORT_LEN = 13  # 2 contacts * (id, tip, x_lo, x_hi, y_lo, y_hi) + co
 DIGITIZER_MAX_CONTACTS = 2
 
 
-def make_digitizer_report(contacts: list[TouchContactEvent]) -> bytes:
-    # Mirrors VibiumDev/roadie's board/hid/digitizer.py Digitizer.touch() byte
-    # for byte (MIT licensed; also reimplemented in their internal/hid/gadget_report.go
-    # TouchReport() for the Linux-gadget path, which is the one we're following here).
+class DigitizerState:
+    # Reports of a digitizer are not interchangeable like the keyboard or mouse ones:
+    # a lift is mentioned only once, so it must not be lost if a write has failed.
+    # This tracks what the client wants and what has been written to the host,
+    # and builds every report from the difference between them.
     #
-    # Both finger slots always carry their own identity (0 and 1) in every
-    # report, even when a slot isn't in `contacts`. That's deliberate: a slot
-    # missing from this call is how the host is told that finger lifted. If we
-    # zeroed an empty slot instead, both slots would claim to be contact 0,
-    # and the host would read that as "contact 0 moved, contact 1 is still
-    # down" -- a stuck finger the host never finds out lifted.
+    # A finger has lifted if it was down and is now either absent or has tip=False.
+    # The host is told about it with the tip switch cleared, at the last position
+    # which was written to it. A finger which went down and up before it could be
+    # written is not reported at all.
+
+    def __init__(self) -> None:
+        self.__down: dict[int, TouchContactEvent] = {}  # By the last frame of the client
+        self.__sent: dict[int, TouchContactEvent] = {}  # Down for the host
+        self.__lifting: set[int] = set()  # Lifted by the client, still down for the host
+        self.__made: list[TouchContactEvent] = []  # Contacts of the last made report
+
+    def update(self, contacts: tuple[TouchContactEvent, ...]) -> None:
+        self.__down = {contact.contact_id: contact for contact in contacts if contact.tip}
+        # Stays here even if the same ID goes down again: the lift must come first
+        self.__lifting.update(set(self.__sent) - set(self.__down))
+
+    def is_synced(self) -> bool:
+        return (not self.__lifting and self.__down == self.__sent)
+
+    def make_contacts(self) -> list[TouchContactEvent]:
+        self.__made = []
+        for contact_id in range(DIGITIZER_MAX_CONTACTS):
+            if contact_id in self.__lifting:
+                self.__made.append(dataclasses.replace(self.__sent[contact_id], tip=False))
+            elif contact_id in self.__down:
+                self.__made.append(self.__down[contact_id])
+        return list(self.__made)
+
+    def mark_sent(self) -> None:
+        # The report with the contacts from the last make_contacts() has been written
+        for contact in self.__made:
+            if contact.tip:
+                self.__sent[contact.contact_id] = contact
+            else:
+                del self.__sent[contact.contact_id]
+                self.__lifting.remove(contact.contact_id)
+        self.__made = []
+
+
+def make_digitizer_report(contacts: list[TouchContactEvent]) -> bytes:
+    # The host reads only the first `contact_count` slots, so the reported contacts
+    # are packed from the first slot. A finger is identified by its Contact
+    # Identifier field, not by the slot which carries it.
     assert len(contacts) <= DIGITIZER_MAX_CONTACTS
     report = bytearray(DIGITIZER_REPORT_LEN)
-    report[6] = 1  # Slot 1's identity, for when slot 1 isn't in this frame
-    for contact in contacts:
-        off = contact.contact_id * 6
+    for (index, contact) in enumerate(contacts):
+        off = index * 6
         report[off] = contact.contact_id
         report[off + 1] = (1 if contact.tip else 0)
         struct.pack_into("<H", report, off + 2, contact.to_fixed_x)

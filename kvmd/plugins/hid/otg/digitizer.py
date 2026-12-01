@@ -20,6 +20,8 @@
 # ========================================================================== #
 
 
+import dataclasses
+
 from typing import Generator
 from typing import Iterable
 from typing import Any
@@ -33,6 +35,7 @@ from .events import ClearEvent
 from .events import ResetEvent
 from .events import TouchEvent
 from .events import TouchContactEvent
+from .events import DigitizerState
 from .events import make_digitizer_report
 
 
@@ -45,14 +48,22 @@ class DigitizerProcess(BaseDeviceProcess):
             initial_state={},
             **kwargs,
         )
-        self.__contacts: dict[int, TouchContactEvent] = {}
+        self.__state = DigitizerState()  # Used by the subprocess
+        self.__touched: dict[int, TouchContactEvent] = {}  # Used by the parent process
 
     async def cleanup(self) -> None:
         try:
             await self._stop()
         finally:
             get_logger().info("Clearing HID-digitizer events ...")
-            self._cleanup_write(make_digitizer_report([]))  # Release all contacts
+            # The parent can't see self.__state of the subprocess, so release every
+            # finger that has ever been down, at its last position. Releasing a finger
+            # which is already up is better than leaving one stuck.
+            if self.__touched:
+                self._cleanup_write(make_digitizer_report([
+                    dataclasses.replace(contact, tip=False)
+                    for (_, contact) in sorted(self.__touched.items())
+                ]))
 
     def send_clear_event(self) -> None:
         self._clear_queue()
@@ -63,26 +74,38 @@ class DigitizerProcess(BaseDeviceProcess):
         self._queue_event(ResetEvent())
 
     def send_touch_event(self, contacts: Iterable[tuple[int, bool, int, int]]) -> None:
-        self._queue_event(TouchEvent(tuple(
+        event = TouchEvent(tuple(
             TouchContactEvent(contact_id, tip, to_x, to_y)
             for (contact_id, tip, to_x, to_y) in contacts
-        )))
+        ))
+        self.__touched.update({contact.contact_id: contact for contact in event.contacts if contact.tip})
+        self._queue_event(event)
 
     # =====
 
     def _process_event(self, event: BaseEvent) -> Generator[bytes]:
         if isinstance(event, (ClearEvent, ResetEvent)):
-            yield self.__process_clear_event()
+            yield from self.__process_frame(())  # Release all contacts
         elif isinstance(event, TouchEvent):
-            yield self.__process_touch_event(event)
+            yield from self.__process_frame(event.contacts)
         else:
             raise RuntimeError(f"Not implemented event: {event}")
 
-    def __process_clear_event(self) -> bytes:
-        self.__contacts = {}
-        return make_digitizer_report([])
+    def __process_frame(self, contacts: tuple[TouchContactEvent, ...]) -> Generator[bytes]:
+        self.__state.update(contacts)
+        if (report := self.__make_report()):
+            yield report
 
-    def __process_touch_event(self, event: TouchEvent) -> bytes:
-        # A slot absent from this frame has lifted -- see make_digitizer_report().
-        self.__contacts = {contact.contact_id: contact for contact in event.contacts}
-        return make_digitizer_report(list(self.__contacts.values()))
+    def _process_sent_report(self, report: bytes) -> None:
+        _ = report  # Always the last one from __make_report()
+        self.__state.mark_sent()
+
+    def _get_next_report(self, failed: bytes) -> bytes:
+        # A failed report is never repeated as is, it may be outdated by now
+        _ = failed
+        return (b"" if self.__state.is_synced() else self.__make_report())
+
+    def __make_report(self) -> bytes:
+        contacts = self.__state.make_contacts()
+        # Nothing to say if no finger is down or has just lifted
+        return (make_digitizer_report(contacts) if contacts else b"")

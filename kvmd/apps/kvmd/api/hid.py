@@ -270,8 +270,11 @@ class HidApi:
     @exposed_ws("touch")
     async def __ws_touch_handler(self, _: WsSession, event: dict) -> None:
         # event = {"contacts": [{"id": 0, "tip": true, "x": ..., "y": ...}, ...]}
-        # A slot not present in "contacts" is a finger that has lifted.
+        # A finger not present in "contacts" is one that has lifted.
         try:
+            raw_contacts = event["contacts"]
+            if not isinstance(raw_contacts, list):  # Iterating "" or {} would mean "lift all"
+                return
             contacts = [
                 (
                     valid_hid_touch_contact_id(contact["id"]),
@@ -279,9 +282,12 @@ class HidApi:
                     valid_hid_mouse_move(contact["x"]),
                     valid_hid_mouse_move(contact["y"]),
                 )
-                for contact in event["contacts"]
+                for contact in raw_contacts
             ]
         except Exception:
+            return
+        ids = [contact[0] for contact in contacts]
+        if len(ids) != len(set(ids)):  # Also limits the frame size, as there are only two valid IDs
             return
         self.__hid.send_touch_event(contacts)
 
