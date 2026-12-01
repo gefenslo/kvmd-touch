@@ -1,0 +1,8 @@
+e0606966a8397942ec241c78bae764e95b2a0e143a79ea7b3830fce7cde395e7  kvmd/apps/_scheme.py
+4dceae080f63a0781c452eb457a0e0906cb3c466e3a5446edc3fbcf62efbe520  kvmd/apps/kvmd/api/hid.py
+77c65b763d0ab502f99f42d2db074e26ca4e2b7de160a13148221519fd3c25bd  kvmd/apps/otg/__init__.py
+52e9d2e4be5eb628d37e7c1b954fcbbae3fe59995d5889ec9d738df410fd250a  kvmd/plugins/hid/__init__.py
+97e7891e1a3139ddf4aab6c0244dd165df937991f6861270dbd0fd43d4c28b77  kvmd/plugins/hid/otg/__init__.py
+302e33840e9cac480ee06da632ad91f08eb56ea18e776f95f61fd23b247416a3  kvmd/plugins/hid/otg/device.py
+943c29de460a7c57de3cb75e880ecf22271c47db41c0e1f0adf015fd9db54424  kvmd/plugins/hid/otg/events.py
+223942b0ec5f23c2fe26ab6065830c5e362e270ac77ada12df54320d310805b8  kvmd/validators/hid.py
