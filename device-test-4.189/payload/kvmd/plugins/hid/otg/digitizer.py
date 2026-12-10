@@ -41,11 +41,14 @@ from .events import make_digitizer_report
 
 # =====
 class DigitizerProcess(BaseDeviceProcess):
-    def __init__(self, **kwargs: Any) -> None:
+    # A real touch screen reports a finger which is held still over and over.
+    # Android releases it after a short silence, so we do the same.
+    def __init__(self, keepalive_interval: float=0.03, **kwargs: Any) -> None:
         super().__init__(
             name="digitizer",
             read_size=0,
             initial_state={},
+            keepalive_interval=keepalive_interval,
             **kwargs,
         )
         self.__state = DigitizerState()  # Used by the subprocess
@@ -104,6 +107,10 @@ class DigitizerProcess(BaseDeviceProcess):
         # A failed report is never repeated as is, it may be outdated by now
         _ = failed
         return (b"" if self.__state.is_synced() else self.__make_report())
+
+    def _get_keepalive_report(self) -> bytes:
+        contacts = self.__state.make_keepalive_contacts()
+        return (make_digitizer_report(contacts) if contacts else b"")
 
     def __make_report(self) -> bytes:
         contacts = self.__state.make_contacts()

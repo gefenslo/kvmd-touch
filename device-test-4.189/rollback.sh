@@ -18,23 +18,25 @@ for file in $(all_files); do
 	fi
 done
 
-check_writable "$KVMD" "$KVMD/apps/otg/hid" "$KVMD/plugins/hid/otg" "$ETC/kvmd/override.d" "$ETC/udev/rules.d"
+check_writable "$KVMD" "$KVMD/apps/otg/hid" "$KVMD/plugins/hid/otg" "$WEB/share/js/kvm" "$ETC/kvmd/override.d" "$ETC/udev/rules.d"
 
 rm -f "$OVERRIDE_FILE" "$UDEV_FILE"
 
 for file in $(all_files); do
-	rm -f "$SITE/$file.touch-tmp"
+	target="$(target_of "$file")"
+	rm -f "$target.touch-tmp"
 	if is_added "$file"; then
-		rm -f "$SITE/$file"
+		rm -f "$target"
 	else
-		cp -p "$BACKUP/$file" "$SITE/$file.touch-tmp"
-		mv "$SITE/$file.touch-tmp" "$SITE/$file"
-		touch "$SITE/$file"  # A new time makes Python recompile instead of using a cached file
+		cp -p "$BACKUP/$file" "$target.touch-tmp"
+		mv "$target.touch-tmp" "$target"
+		touch "$target"  # A new time makes Python recompile instead of using a cached file
 	fi
 done
 
-(cd "$SITE" && sha256sum --quiet -c "$HERE/base.sha256")
+check_list base.sha256
 config_is_valid || die "The files are restored, but 'kvmd -m' fails. DON'T REBOOT before you know why"
 
 echo "ROLLED BACK to the original files. The backup is kept at $BACKUP"
 echo "Next: run 'ro', then 'reboot', then check video, keyboard, mouse and the web interface."
+echo "The browser may keep the old web files: reload the page with Ctrl+F5."

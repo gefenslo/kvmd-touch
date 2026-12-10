@@ -53,6 +53,7 @@ class BaseDeviceProcess:  # pylint: disable=too-many-instance-attributes
         queue_timeout: float,
         write_retries: int,
         noop: bool,
+        keepalive_interval: float=0.0,
     ) -> None:
 
         self.__name = name
@@ -63,6 +64,7 @@ class BaseDeviceProcess:  # pylint: disable=too-many-instance-attributes
         self.__queue_timeout = queue_timeout
         self.__write_retries = write_retries
         self.__noop = noop
+        self.__keepalive_interval = keepalive_interval
 
         self.__proc = aiomulti.AioMpProcess(f"hid-{self.__name}", self.__subprocess)
         self.__events_q: aiomulti.AioMpQueue[BaseEvent] = aiomulti.AioMpQueue()
@@ -71,6 +73,7 @@ class BaseDeviceProcess:  # pylint: disable=too-many-instance-attributes
 
         self.__fd = -1
         self.__no_device_reported = False
+        self.__last_write = 0.0
 
         self.__logger: (logging.Logger | None) = None
 
@@ -87,8 +90,13 @@ class BaseDeviceProcess:  # pylint: disable=too-many-instance-attributes
                     if self.__ensure_device():
                         self.__read_all_reports()
 
+                    # While there is something to keep alive, wake up often enough to do it
+                    timeout = self.__queue_timeout
+                    if self.__keepalive_interval and self._get_keepalive_report():
+                        timeout = min(timeout, self.__keepalive_interval)
+
                     try:
-                        event = self.__events_q.get(timeout=self.__queue_timeout)
+                        event = self.__events_q.get(timeout=timeout)
                     except queue.Empty:
                         # Проблема в том, что устройство может отвечать EAGAIN или ESHUTDOWN,
                         # если оно было отключено физически. См:
@@ -118,6 +126,8 @@ class BaseDeviceProcess:  # pylint: disable=too-many-instance-attributes
                                 (report, retries) = self.__get_followup()
                             else:
                                 retries -= 1
+                    elif self.__keepalive_interval:
+                        self.__send_keepalive()
 
             except Exception:
                 self.__logger.exception("Unexpected HID-%s error", self.__name)
@@ -130,6 +140,13 @@ class BaseDeviceProcess:  # pylint: disable=too-many-instance-attributes
             self._process_sent_report(report)
             return True
         return False
+
+    def __send_keepalive(self) -> None:
+        # Nothing is pending, so repeat the current state if the device needs that.
+        # A failure is not retried: the next attempt comes with the next interval.
+        if time.monotonic() - self.__last_write >= self.__keepalive_interval:
+            if (report := self._get_keepalive_report()) and self.__ensure_device():
+                self.__write_report(report)
 
     def __get_followup(self) -> tuple[bytes, int]:
         # Called only after a successful write, which also grants new retries
@@ -160,6 +177,12 @@ class BaseDeviceProcess:  # pylint: disable=too-many-instance-attributes
         # By default the failed report is repeated as is, which is enough
         # when every report carries the whole state of the device.
         return failed
+
+    def _get_keepalive_report(self) -> bytes:
+        # What to repeat while nothing else is going on, or an empty result if nothing.
+        # Used only with keepalive_interval > 0. Some hosts treat the silence of a device
+        # as the end of a gesture, so a digitizer repeats its report while a finger is down.
+        return b""
 
     def _update_state(self, **kwargs: bool) -> None:
         assert "online" not in kwargs
@@ -202,6 +225,7 @@ class BaseDeviceProcess:  # pylint: disable=too-many-instance-attributes
         assert self.__fd >= 0
         logger = self.__get_logger()
 
+        self.__last_write = time.monotonic()
         try:
             written = os.write(self.__fd, report)
         except Exception as ex:

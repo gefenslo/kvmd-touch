@@ -10,6 +10,7 @@ EXPECTED_VERSION="4.189-1"
 ETC="${TOUCH_ETC:-/etc}"
 DEV="${TOUCH_DEV:-/dev}"
 BACKUP="${TOUCH_BACKUP:-/root/kvmd-touch-backup}"
+WEB="${TOUCH_WEB:-/usr/share/kvmd/web}"
 
 OVERRIDE_FILE="$ETC/kvmd/override.d/90-touch-test.yaml"
 UDEV_FILE="$ETC/udev/rules.d/99-kvmd-touch-test.rules"
@@ -30,7 +31,15 @@ find_kvmd_dir() {
 
 KVMD="$(find_kvmd_dir)" || die "Can't find the installed kvmd package"
 [ -d "$KVMD/plugins/hid/otg" ] || die "This doesn't look like kvmd: $KVMD"
-SITE="$(dirname "$KVMD")"  # The paths in the lists start with "kvmd/"
+SITE="$(dirname "$KVMD")"  # The paths in the lists start with "kvmd/" (Python) or "web/" (the web interface)
+
+target_of() {  # <path from a list>; prints where the file is on this device
+	case "$1" in
+		kvmd/*) echo "$SITE/$1";;
+		web/*) echo "$WEB/${1#web/}";;
+		*) die "Unknown path in a list: $1";;
+	esac
+}
 
 sum_of() {
 	sha256sum "$1" | cut -d' ' -f1
@@ -50,7 +59,8 @@ is_added() {
 
 # Prints: base (as in clean 4.189), new (our file), missing, or other
 state_of() {
-	local target="$SITE/$1" sum
+	local target sum
+	target="$(target_of "$1")"
 	if [ ! -e "$target" ]; then
 		echo missing
 		return
@@ -69,6 +79,17 @@ check_version() {
 	local version
 	version="$(pacman -Q kvmd | cut -d' ' -f2)" || die "Can't get the kvmd version"
 	[ "$version" = "$EXPECTED_VERSION" ] || die "kvmd is $version, these scripts are only for $EXPECTED_VERSION"
+}
+
+check_list() {  # <list file>: all the files of the list on this device have the listed sums
+	local sum path bad=0
+	while read -r sum path; do
+		if [ ! -e "$(target_of "$path")" ] || [ "$(sum_of "$(target_of "$path")")" != "$sum" ]; then
+			echo "  $path doesn't have the expected content" >&2
+			bad=1
+		fi
+	done < "$HERE/$1"
+	return $bad
 }
 
 check_writable() {  # <directory>...

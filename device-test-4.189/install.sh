@@ -50,13 +50,13 @@ if [ "$MODE" = check ]; then
 fi
 
 [ ! -e "$BACKUP" ] || die "The backup $BACKUP already exists. Don't delete it before you know what it is"
-check_writable "$KVMD" "$KVMD/apps/otg/hid" "$KVMD/plugins/hid/otg" "$ETC/kvmd/override.d" "$(dirname "$BACKUP")"
+check_writable "$KVMD" "$KVMD/apps/otg/hid" "$KVMD/plugins/hid/otg" "$WEB/share/js/kvm" "$ETC/kvmd/override.d" "$(dirname "$BACKUP")"
 
 # 1. Back up and verify the backup, before touching anything
 for file in $(all_files); do
 	if ! is_added "$file"; then
 		mkdir -p "$BACKUP/$(dirname "$file")"
-		cp -p "$SITE/$file" "$BACKUP/$file"
+		cp -p "$(target_of "$file")" "$BACKUP/$file"
 	fi
 done
 (cd "$BACKUP" && sha256sum --quiet -c "$HERE/base.sha256") || die "The backup is not correct. Nothing was changed"
@@ -86,13 +86,13 @@ printf '%s\n' \
 	> "$OVERRIDE_FILE"
 
 for file in $(all_files); do
-	temp="$SITE/$file.touch-tmp"
-	cp "$HERE/payload/$file" "$temp"
-	chmod 644 "$temp"
-	mv "$temp" "$SITE/$file"
+	target="$(target_of "$file")"
+	cp "$HERE/payload/$file" "$target.touch-tmp"
+	chmod 644 "$target.touch-tmp"
+	mv "$target.touch-tmp" "$target"
 done
 
-(cd "$SITE" && sha256sum --quiet -c "$HERE/new.sha256")
+check_list new.sha256
 (cd / && PYTHONDONTWRITEBYTECODE=1 python -c 'import kvmd.apps.otg, kvmd.apps.kvmd.api.hid, kvmd.plugins.hid.otg')
 config_is_valid
 
@@ -100,3 +100,4 @@ trap - EXIT
 echo
 echo "INSTALLED, with the digitizer DISABLED. Nothing was restarted yet."
 echo "Next: run 'ro', then 'reboot', then check video, keyboard, mouse and the web interface."
+echo "The browser may keep the old web files: reload the page with Ctrl+F5."

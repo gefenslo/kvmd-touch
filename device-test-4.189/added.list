@@ -1,2 +1,4 @@
 kvmd/apps/otg/hid/digitizer.py
 kvmd/plugins/hid/otg/digitizer.py
+web/share/js/kvm/touch.js
+web/share/js/kvm/touch_core.js
