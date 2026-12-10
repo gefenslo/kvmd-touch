@@ -231,6 +231,13 @@ class DigitizerState:
                 self.__made.append(self.__down[contact_id])
         return list(self.__made)
 
+    def make_keepalive_contacts(self) -> list[TouchContactEvent]:
+        # The fingers which the host believes are down, if it knows everything
+        # the client wants. Otherwise there is a newer report on its way.
+        if not self.is_synced():
+            return []
+        return [self.__sent[contact_id] for contact_id in sorted(self.__sent)]
+
     def mark_sent(self) -> None:
         # The report with the contacts from the last make_contacts() has been written
         for contact in self.__made:

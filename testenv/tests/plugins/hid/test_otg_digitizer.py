@@ -158,3 +158,38 @@ def test_ok__digitizer__gesture_second_finger_joins() -> None:
         ("00 01 0000 0000", "01 00 ff7f ff7f", 2),
         ("00 00 0000 0000", _EMPTY, 1),
     )
+
+
+# =====
+# What is repeated while a finger is held still.
+
+def _keepalive(state: DigitizerState) -> list[tuple[int, int]]:
+    return [(contact.contact_id, contact.to_x) for contact in state.make_keepalive_contacts()]
+
+
+def test_ok__digitizer__keepalive_nothing_down() -> None:
+    state = DigitizerState()
+    assert _keepalive(state) == []
+    _deliver(state, (TouchContactEvent(0, True, 5, 5),))
+    _deliver(state, ())
+    assert _keepalive(state) == []  # Lifted, nothing to repeat
+
+
+def test_ok__digitizer__keepalive_held_fingers() -> None:
+    state = DigitizerState()
+    _deliver(state, (TouchContactEvent(1, True, 7, 7), TouchContactEvent(0, True, 5, 5)))
+    assert _keepalive(state) == [(0, 5), (1, 7)]
+    _deliver(state, (TouchContactEvent(1, True, 7, 7),))
+    assert _keepalive(state) == [(1, 7)]
+
+
+def test_ok__digitizer__keepalive_waits_for_pending() -> None:
+    state = DigitizerState()
+    _deliver(state, (TouchContactEvent(0, True, 5, 5),))
+    state.update((TouchContactEvent(0, True, 9, 9),))  # Not written yet
+    assert _keepalive(state) == []  # The newer position goes first
+    state.make_contacts()
+    state.mark_sent()
+    assert _keepalive(state) == [(0, 9)]
+    state.update(())  # A lift is pending
+    assert _keepalive(state) == []

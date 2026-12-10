@@ -25,6 +25,7 @@
 
 import os
 import select
+import time
 import asyncio
 import pathlib
 import contextlib
@@ -64,6 +65,18 @@ class FakeHidg:
         while (report := self.read(1)):
             reports.append(report)
         return reports
+
+    def read_all_now(self, duration: float=0.0) -> list[bytes]:
+        # Everything which arrives within `duration` seconds, plus what is already there.
+        # For devices which keep writing and so never let read_all() finish
+        end = time.monotonic() + duration
+        reports: list[bytes] = []
+        while True:
+            left = end - time.monotonic()
+            if (report := self.read(max(left, 0))):
+                reports.append(report)
+            elif left <= 0:
+                return reports
 
     def block(self) -> None:
         # A full FIFO is never ready for writing, like a busy device
