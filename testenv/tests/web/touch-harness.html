@@ -1,0 +1,236 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
+<title>Touch test page</title>
+<style>
+	body { font: 14px/1.4 system-ui, sans-serif; margin: 12px; background: #1b1d21; color: #e6e6e6; }
+	h1 { font-size: 18px; margin: 0 0 8px; }
+	#stream-box { position: relative; width: 100%; height: 52vh; background: #2a2d33; overflow: hidden;
+		touch-action: none; user-select: none; -webkit-user-select: none; border: 1px solid #555; }
+	#video { position: absolute; background: #000; pointer-events: none; }
+	#phone { position: absolute; background: #34476b; pointer-events: none; }
+	.dot { position: absolute; border-radius: 50%; pointer-events: none; }
+	.raw { width: 40px; height: 40px; margin: -20px; border: 2px solid #4ade80; }
+	.sent { width: 14px; height: 14px; margin: -7px; background: #f97316; }
+	.row { display: flex; gap: 16px; flex-wrap: wrap; margin-top: 10px; }
+	.panel { background: #24272d; padding: 10px 12px; border-radius: 6px; flex: 1 1 320px; }
+	.panel h2 { font-size: 14px; margin: 0 0 6px; }
+	table { border-collapse: collapse; }
+	td { padding: 1px 12px 1px 0; }
+	pre { margin: 0; font-size: 12px; white-space: pre-wrap; max-height: 220px; overflow: auto; }
+	.ok { color: #4ade80; } .bad { color: #f87171; } .dim { color: #9aa0a6; }
+	label { margin-right: 14px; } input[type=number] { width: 4.5em; }
+	button { font: inherit; padding: 4px 10px; }
+</style>
+</head>
+<body>
+<h1>Touch test page</h1>
+<p class="dim">Touch the box with one or two fingers. <span class="ok">Green rings</span> are where the browser says your fingers are,
+<span style="color:#f97316">orange squares</span> are what the touch mode of the PiKVM web interface would send (after converting to the video frame).
+They must be at the same places. The blue strip in the middle of the black video is a phone shown with bars at its sides.</p>
+
+<div id="stream-box">
+	<div id="video"></div>
+	<div id="phone"></div>
+</div>
+
+<div class="row">
+	<div class="panel">
+		<h2>Does this computer deliver touches to the browser?</h2>
+		<table>
+			<tr><td>touch events</td><td id="d-touch" class="bad">none yet</td></tr>
+			<tr><td>most fingers at once</td><td id="d-max">0</td></tr>
+			<tr><td>pointer types seen</td><td id="d-types">-</td></tr>
+			<tr><td>mouse events</td><td id="d-mouse">0</td></tr>
+		</table>
+		<p id="verdict" class="dim">Waiting for a touch...</p>
+	</div>
+	<div class="panel">
+		<h2>Settings</h2>
+		<label><input type="checkbox" id="hid-touch-switch" checked> touch mode on</label>
+		<label><input type="checkbox" id="hid-mute-switch"> mute (send nothing)</label><br><br>
+		<label>phone from <input type="number" id="pl" value="0.3" min="0" max="0.95" step="0.05"> to <input type="number" id="pr" value="0.7" min="0.05" max="1" step="0.05"> of the video width (only drawn)</label><br><br>
+		<button id="clear">Clear log</button>
+		<span id="count" class="dim"></span>
+	</div>
+</div>
+
+<div class="row">
+	<div class="panel"><h2>Last messages (what would go to the server)</h2><pre id="log"></pre></div>
+</div>
+
+<div class="row">
+	<div class="panel">
+		<h2>Raw reports of a touch screen (WebHID, Chrome only)</h2>
+		<p class="dim">Reads the reports of the device itself, even if the computer does not use it as a mouse or touch.
+		Click the button, pick the touch screen in the list (for example <b>WS170120</b>), then touch the panel.
+		This only <b>reads</b>: nothing is written to the device.</p>
+		<button id="hid-pick">Choose a device...</button>
+		<label><input type="checkbox" id="hid-any"> show all devices in the list (not only vendor 0x0eef)</label>
+		<p id="hid-status" class="dim">No device chosen.</p>
+		<table>
+			<tr><td>reports received</td><td id="h-count">0</td></tr>
+			<tr><td>report IDs seen</td><td id="h-ids">-</td></tr>
+			<tr><td>reports per second (last second)</td><td id="h-rate">0</td></tr>
+		</table>
+		<pre id="hid-log"></pre>
+	</div>
+</div>
+
+<script type="module">
+	import {Touch} from "../../../web/share/js/kvm/touch.js";
+
+	const $ = (id) => document.getElementById(id);
+	const box = $("stream-box");
+
+	// The same maths as Stream.getGeometry() of the web interface: a 1920x1080 video, centered in the box
+	const REAL = {"w": 1920, "h": 1080};
+	const geometry = () => {
+		const vw = box.clientWidth, vh = box.clientHeight;
+		const ratio = Math.min(vw / REAL.w, vh / REAL.h);
+		return {
+			"x": Math.round((vw - ratio * REAL.w) / 2), "y": Math.round((vh - ratio * REAL.h) / 2),
+			"width": Math.round(ratio * REAL.w), "height": Math.round(ratio * REAL.h),
+			"real_width": REAL.w, "real_height": REAL.h,
+		};
+	};
+
+	const drawAreas = () => {
+		const g = geometry();
+		Object.assign($("video").style, {left: g.x + "px", top: g.y + "px", width: g.width + "px", height: g.height + "px"});
+		const l = parseFloat($("pl").value), r = parseFloat($("pr").value);
+		Object.assign($("phone").style, {
+			left: (g.x + l * g.width) + "px", top: g.y + "px", width: Math.max(r - l, 0.05) * g.width + "px", height: g.height + "px",
+		});
+	};
+	addEventListener("resize", drawAreas);
+	$("pl").oninput = $("pr").oninput = drawAreas;
+	drawAreas();
+
+	// Diagnostics: what does this computer deliver at all
+	const seen = {"touch": 0, "max": 0, "types": new Set(), "mouse": 0};
+	const verdict = () => {
+		$("d-touch").textContent = (seen.touch ? `yes (${seen.touch})` : "none yet");
+		$("d-touch").className = (seen.touch ? "ok" : "bad");
+		$("d-max").textContent = seen.max;
+		$("d-types").textContent = ([...seen.types].join(", ") || "-");
+		$("d-mouse").textContent = seen.mouse;
+		let text, cls = "dim";
+		if (seen.touch && seen.max >= 2) { text = "Real multitouch reaches the browser. The touch mode can work here."; cls = "ok"; }
+		else if (seen.touch) { text = "Touch events arrive, but never with two fingers yet. Try two fingers."; }
+		else if (seen.mouse) { text = "Only mouse events: this computer turns the screen into a mouse. The touch mode cannot get touches here."; cls = "bad"; }
+		else { text = "Waiting for a touch..."; }
+		$("verdict").textContent = text; $("verdict").className = cls;
+	};
+	for (const type of ["touchstart", "touchmove", "touchend", "touchcancel"]) {
+		box.addEventListener(type, (ev) => {
+			seen.touch++; seen.max = Math.max(seen.max, ev.touches.length); drawRaw(ev); verdict();
+		}, {passive: true});
+	}
+	box.addEventListener("pointerdown", (ev) => { seen.types.add(ev.pointerType); verdict(); });
+	for (const type of ["mousedown", "mousemove"]) {
+		box.addEventListener(type, () => { seen.mouse++; verdict(); });
+	}
+
+	// Where the browser says the fingers are, and where the touch mode sends them
+	const rawDots = new Map();
+	const drawRaw = (ev) => {
+		for (const dot of rawDots.values()) { dot.remove(); }
+		rawDots.clear();
+		const rect = box.getBoundingClientRect();
+		for (const t of ev.touches) {
+			const dot = document.createElement("div");
+			dot.className = "dot raw";
+			dot.style.left = (t.clientX - rect.left) + "px"; dot.style.top = (t.clientY - rect.top) + "px";
+			box.appendChild(dot); rawDots.set(t.identifier, dot);
+		}
+	};
+	let sentDots = [];
+	const drawSent = (contacts) => {
+		for (const dot of sentDots) { dot.remove(); }
+		sentDots = [];
+		const g = geometry();
+		for (const c of contacts) {
+			const dot = document.createElement("div");
+			dot.className = "dot sent";
+			dot.style.left = (g.x + (c.x + 32768) / 65535 * (g.width - 1)) + "px";
+			dot.style.top = (g.y + (c.y + 32768) / 65535 * (g.height - 1)) + "px";
+			box.appendChild(dot); sentDots.push(dot);
+		}
+	};
+
+	// The real touch mode of the web interface, with a fake socket
+	const lines = [];
+	let count = 0;
+	const t0 = performance.now();
+	window.__messages = [];
+	const fakeSocket = {
+		"sendHidEvent": (ev) => {
+			const contacts = ev.event.contacts;
+			count++;
+			window.__messages.push(contacts);
+			lines.push(`${String(Math.round(performance.now() - t0)).padStart(7)} ms  ` +
+				(contacts.length ? contacts.map((c) => `#${c.id} (${c.x}, ${c.y})`).join("   ") : "[] all fingers lifted"));
+			if (lines.length > 14) { lines.shift(); }
+			$("log").textContent = lines.join("\n");
+			$("count").textContent = `${count} messages`;
+			drawSent(contacts);
+		},
+	};
+	const wanted = $("hid-touch-switch").checked;  // Touch() sets the switch from the saved setting, so read it first
+	const touch = new Touch(geometry);
+	touch.setSocket(fakeSocket);
+	touch.setEnabled(wanted);
+	$("hid-touch-switch").onchange = () => touch.setEnabled($("hid-touch-switch").checked);
+	$("clear").onclick = () => { lines.length = 0; count = 0; $("log").textContent = ""; $("count").textContent = ""; };
+	// Raw reports with WebHID. Read only: the device is opened and listened to, nothing is sent to it
+	const hidCount = {"n": 0, "ids": new Set(), "times": []};
+	const hidLines = [];
+	const hex = (view) => [...new Uint8Array(view.buffer, view.byteOffset, view.byteLength)].map((b) => b.toString(16).padStart(2, "0")).join(" ");
+	const showHid = () => {
+		const now = performance.now();
+		hidCount.times = hidCount.times.filter((t) => now - t < 1000);
+		$("h-count").textContent = hidCount.n;
+		$("h-ids").textContent = ([...hidCount.ids].join(", ") || "-");
+		$("h-rate").textContent = hidCount.times.length;
+		$("hid-log").textContent = hidLines.join("\n");
+	};
+	setInterval(showHid, 300);
+	const listen = (device) => {
+		device.addEventListener("inputreport", (ev) => {
+			hidCount.n++; hidCount.ids.add(ev.reportId); hidCount.times.push(performance.now());
+			hidLines.push(`${String(Math.round(performance.now() - t0)).padStart(7)} ms  id=${ev.reportId}  ${hex(ev.data)}`);
+			if (hidLines.length > 12) { hidLines.shift(); }
+		});
+	};
+	$("hid-pick").onclick = async () => {
+		const status = (text, cls="dim") => { $("hid-status").textContent = text; $("hid-status").className = cls; };
+		if (!navigator.hid) { status("This browser has no WebHID. Use Chrome or Edge, on http://localhost.", "bad"); return; }
+		try {
+			const filters = ($("hid-any").checked ? [] : [{"vendorId": 0x0eef}]);
+			const devices = await navigator.hid.requestDevice({filters});
+			if (!devices.length) { status("Nothing was chosen.", "bad"); return; }
+			let opened = [];
+			for (const device of devices) {
+				try {
+					if (!device.opened) { await device.open(); }
+					listen(device);
+					opened.push(`${device.productName} (usage ${device.collections.map((c) => c.usagePage + "/" + c.usage).join(", ")})`);
+				} catch (e) {
+					status(`Could not open ${device.productName}: ${e.message}`, "bad");
+				}
+			}
+			if (opened.length) { status(`Listening to: ${opened.join("; ")}. Touch the panel now.`, "ok"); }
+		} catch (e) {
+			status(`Error: ${e.name}: ${e.message}`, "bad");
+		}
+	};
+
+	window.__geometry = geometry;
+	window.__seen = seen;
+	window.__ready = true;
+</script>
+</body>
+</html>
