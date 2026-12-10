@@ -228,6 +228,10 @@ export function Session() {
 			data[0] = (ev_type === "mouse_relative" ? 4 : 5);
 			data[1] = (ev.squash ? 1 : 0);
 			ws.send(data);
+
+		} else if (ev_type === "touch") {
+			// No binary form for this one, the server takes the JSON
+			ws.send(JSON.stringify({"event_type": "touch", "event": ev}));
 		}
 	};
 

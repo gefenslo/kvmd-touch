@@ -28,6 +28,7 @@ import {wm} from "../wm.js";
 
 import {Keyboard} from "./keyboard.js";
 import {Mouse} from "./mouse.js";
+import {Touch} from "./touch.js";
 
 
 export function Hid(__getGeometry, __recorder) {
@@ -38,10 +39,12 @@ export function Hid(__getGeometry, __recorder) {
 	var __state = null;
 	var __keyboard = null;
 	var __mouse = null;
+	var __touch = null;
 
 	var __init__ = function() {
 		__keyboard = new Keyboard(__recorder.recordWsEvent);
-		__mouse = new Mouse(__getGeometry, __recorder.recordWsEvent);
+		__touch = new Touch(__getGeometry);
+		__mouse = new Mouse(__getGeometry, __recorder.recordWsEvent, __touch.isEnabled);
 
 		document.addEventListener("visibilitychange", function() {
 			if (document.visibilityState === "hidden") {
@@ -88,6 +91,7 @@ export function Hid(__getGeometry, __recorder) {
 		}
 		__keyboard.setSocket(ws);
 		__mouse.setSocket(ws);
+		__touch.setSocket(ws);
 	};
 
 	self.setState = function(state) {
@@ -228,6 +232,7 @@ export function Hid(__getGeometry, __recorder) {
 	var __releaseAll = function() {
 		__keyboard.releaseAll();
 		__mouse.releaseAll();
+		__touch.releaseAll();
 	};
 
 	var __emitShortcut = function(codes) {

@@ -27,7 +27,7 @@ import {tools, $} from "../tools.js";
 import {Keypad} from "../keypad.js";
 
 
-export function Mouse(__getGeometry, __recordWsEvent) {
+export function Mouse(__getGeometry, __recordWsEvent, __isTouchMode) {
 	var self = this;
 
 	/************************************************************************/
@@ -208,6 +208,9 @@ export function Mouse(__getGeometry, __recordWsEvent) {
 	};
 
 	var __streamTouchStartHandler = function(ev) {
+		if (__isTouchMode()) {
+			return; // Real touches go to the digitizer, see touch.js
+		}
 		ev.preventDefault();
 		let pos = __getTouchPosition(ev, 0);
 		if (__abs && ev.touches.length === 1) {
@@ -220,6 +223,9 @@ export function Mouse(__getGeometry, __recordWsEvent) {
 	};
 
 	var __streamTouchMoveHandler = function(ev) {
+		if (__isTouchMode()) {
+			return; // Real touches go to the digitizer, see touch.js
+		}
 		ev.preventDefault();
 		let pos = __getTouchPosition(ev, 0);
 		if (ev.touches.length === 1) {
@@ -254,6 +260,9 @@ export function Mouse(__getGeometry, __recordWsEvent) {
 	};
 
 	var __streamTouchEndHandler = function(ev) {
+		if (__isTouchMode()) {
+			return; // Real touches go to the digitizer, see touch.js
+		}
 		ev.preventDefault();
 		__sendPlannedMove();
 		__touch_pos = null;
