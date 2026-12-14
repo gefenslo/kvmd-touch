@@ -2,7 +2,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-import {TouchSlots, makeContacts} from "../../../web/share/js/kvm/touch_core.js";
+import {TouchSlots, makeContacts, drawnFrame} from "../../../web/share/js/kvm/touch_core.js";
 
 // The same as tools.remap in web/share/js/tools.js
 const remap = (value, in_min, in_max, out_min, out_max) => {
@@ -104,4 +104,143 @@ test("contacts: fits the validators of the server", () => {
 		assert.ok(c.x >= -32768 && c.x <= 32767 && c.y >= -32768 && c.y <= 32767);
 		assert.ok(Number.isInteger(c.x) && Number.isInteger(c.y));
 	}
+});
+
+
+// drawnFrame(): where the browser really draws the video frame for an element with object-fit
+const REAL = {"width": 1920, "height": 1080};
+const rectOf = (left, top, width, height) => ({left, top, width, height});
+const near = (actual, expected, message) => assert.ok(Math.abs(actual - expected) < 0.01, `${message}: ${actual} != ${expected}`);
+const contactAt = (frame, x, y) => {
+	let slots = new TouchSlots();
+	slots.start(1);
+	return makeContacts(slots, [{"identifier": 1, x, y}], frame, remap)[0];
+};
+
+test("frame: contain in an element of the same shape is the element", () => {
+	let frame = drawnFrame(rectOf(10, 20, 1920, 1080), "contain", REAL, "50% 50%");
+	assert.deepEqual(frame, {"x": 10, "y": 20, "width": 1920, "height": 1080});
+	let center = contactAt(frame, 10 + 960, 20 + 540);
+	assert.ok(Math.abs(center.x) <= 20 && Math.abs(center.y) <= 40);
+});
+
+test("frame: contain in a taller element has bars at the top and the bottom (as before)", () => {
+	let frame = drawnFrame(rectOf(0, 0, 960, 1000), "contain", REAL, "50% 50%");
+	near(frame.width, 960, "width");
+	near(frame.height, 540, "height");
+	near(frame.x, 0, "x");
+	near(frame.y, 230, "y");
+	// The same numbers as the old getGeometry() gave for this element
+	let old = {"x": 0, "y": 230, "width": 960, "height": 540};
+	assert.deepEqual(contactAt(frame, 300, 400), contactAt(old, 300, 400));
+});
+
+test("frame: cover in a taller element is wider than the element, its left edge is negative", () => {
+	// The enlarged view: a 1000x1000 element, the 16:9 frame fills the height and is cropped at the sides
+	let frame = drawnFrame(rectOf(0, 0, 1000, 1000), "cover", REAL, "50% 50%");
+	near(frame.height, 1000, "height");
+	near(frame.width, 1000 * 1920 / 1080, "width");
+	assert.ok(frame.x < 0);
+	near(frame.x, (1000 - frame.width) / 2, "x");
+	// The center of the element is the center of the frame
+	let center = contactAt(frame, 500, 500);
+	assert.ok(Math.abs(center.x) <= 20 && Math.abs(center.y) <= 40);
+	// The left edge of the element is not the left edge of the frame: the cropped part is further left
+	let left = contactAt(frame, 0, 500);
+	assert.ok(left.x > -32768 + 5000, `left x ${left.x}`);
+	assert.ok(left.x < 0);
+	// The top and the bottom of the element are the top and the bottom of the frame
+	assert.equal(contactAt(frame, 500, 0).y, -32768);
+	assert.equal(contactAt(frame, 500, 999).y, 32767);
+});
+
+test("frame: cover in a wider element is cropped at the top and the bottom", () => {
+	let frame = drawnFrame(rectOf(0, 0, 1920, 600), "cover", REAL, "50% 50%");
+	near(frame.width, 1920, "width");
+	near(frame.height, 1080, "height");
+	near(frame.y, -240, "y");
+});
+
+test("frame: the touch is clamped to the frame", () => {
+	let frame = drawnFrame(rectOf(100, 100, 960, 1000), "contain", REAL, "50% 50%");
+	// Above and below the frame (in the bars), and far outside
+	assert.equal(contactAt(frame, 500, 110).y, -32768);
+	assert.equal(contactAt(frame, 500, 1090).y, 32767);
+	assert.equal(contactAt(frame, -500, 500).x, -32768);
+	assert.equal(contactAt(frame, 99999, 500).x, 32767);
+});
+
+test("frame: fill uses two scales", () => {
+	let frame = drawnFrame(rectOf(0, 0, 500, 500), "fill", REAL, "50% 50%");
+	near(frame.x, 0, "x");
+	near(frame.y, 0, "y");
+	near(frame.width, 500, "width");
+	near(frame.height, 500, "height");
+	assert.equal(contactAt(frame, 499, 0).x, 32767);
+	assert.equal(contactAt(frame, 0, 499).y, 32767);
+});
+
+test("frame: none and scale-down", () => {
+	let none = drawnFrame(rectOf(0, 0, 1000, 500), "none", REAL, "50% 50%");
+	assert.deepEqual(none, {"x": -460, "y": -290, "width": 1920, "height": 1080});
+	// scale-down never makes it bigger
+	let small = drawnFrame(rectOf(0, 0, 3840, 2160), "scale-down", REAL, "50% 50%");
+	assert.deepEqual(small, {"x": 960, "y": 540, "width": 1920, "height": 1080});
+	let shrunk = drawnFrame(rectOf(0, 0, 960, 540), "scale-down", REAL, "50% 50%");
+	assert.deepEqual(shrunk, {"x": 0, "y": 0, "width": 960, "height": 540});
+});
+
+test("frame: object-position", () => {
+	let left = drawnFrame(rectOf(0, 0, 1000, 1000), "cover", REAL, "0% 50%");
+	near(left.x, 0, "left x");
+	let right = drawnFrame(rectOf(0, 0, 1000, 1000), "cover", REAL, "100% 50%");
+	near(right.x, 1000 - 1000 * 1920 / 1080, "right x");
+	let px = drawnFrame(rectOf(0, 0, 1000, 1000), "cover", REAL, "-30px 0%");
+	near(px.x, -30, "px x");
+	near(px.y, 0, "px y");
+	// Nonsense falls back to the center
+	let junk = drawnFrame(rectOf(0, 0, 1000, 1000), "cover", REAL, "calc(1em) auto");
+	near(junk.x, (1000 - 1000 * 1920 / 1080) / 2, "junk x");
+	let none = drawnFrame(rectOf(0, 0, 1000, 1000), "cover", REAL, undefined);
+	near(none.x, (1000 - 1000 * 1920 / 1080) / 2, "undefined position");
+});
+
+test("frame: the enlarged view with a phone in the middle of the frame", () => {
+	// The phone is the middle 25% of the frame width (37.5% .. 62.5%). In the enlarged view of the
+	// team (a tall element, cover) the phone is what you see, and a touch on the corner of the phone
+	// as drawn must arrive at the corner of the phone in frame coordinates.
+	let rect = rectOf(300, 0, 1000, 1200);
+	let frame = drawnFrame(rect, "cover", REAL, "50% 50%");
+	let phone_left_px = frame.x + frame.width * 0.375; // where the phone's left edge is on the screen
+	let top_left = contactAt(frame, phone_left_px, rect.top + 1);
+	let expect_x = Math.round(-32768 + 0.375 * 65535);
+	assert.ok(Math.abs(top_left.x - expect_x) <= 40, `x ${top_left.x} != ${expect_x}`);
+	// One pixel below the top of the frame (the element is exactly as tall as the frame here)
+	assert.ok(Math.abs(top_left.y - Math.round(-32768 + 65535 / (frame.height - 1))) <= 1, `y ${top_left.y}`);
+	// The phone's right edge too
+	let phone_right_px = frame.x + frame.width * 0.625;
+	let right = contactAt(frame, phone_right_px, rect.top + 600);
+	let expect_right = Math.round(-32768 + 0.625 * 65535);
+	assert.ok(Math.abs(right.x - expect_right) <= 40, `x ${right.x} != ${expect_right}`);
+});
+
+test("frame: an element or a frame without a size falls back to the element box", () => {
+	assert.deepEqual(
+		drawnFrame(rectOf(5, 6, 100, 50), "cover", {"width": 0, "height": 0}, "50% 50%"),
+		{"x": 5, "y": 6, "width": 100, "height": 50},
+	);
+	assert.deepEqual(
+		drawnFrame(rectOf(5, 6, 0, 0), "cover", REAL, "50% 50%"),
+		{"x": 5, "y": 6, "width": 0, "height": 0},
+	);
+});
+
+test("frame: switching the layout changes the mapping of the very same finger", () => {
+	// A finger at the same place on the screen means a different place of the frame after the
+	// layout changed. That is why the frame is read on every event and not cached.
+	let normal = drawnFrame(rectOf(0, 0, 1000, 563), "contain", REAL, "50% 50%");
+	let enlarged = drawnFrame(rectOf(0, 0, 1000, 1000), "cover", REAL, "50% 50%");
+	let a = contactAt(normal, 100, 300);
+	let b = contactAt(enlarged, 100, 300);
+	assert.notEqual(a.x, b.x);
 });

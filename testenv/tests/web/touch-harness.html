@@ -9,8 +9,16 @@
 	h1 { font-size: 18px; margin: 0 0 8px; }
 	#stream-box { position: relative; width: 100%; height: 52vh; background: #2a2d33; overflow: hidden;
 		touch-action: none; user-select: none; -webkit-user-select: none; border: 1px solid #555; }
-	#video { position: absolute; background: #000; pointer-events: none; }
-	#phone { position: absolute; background: #34476b; pointer-events: none; }
+	/* Like #stream-image of the web interface: an element with object-fit. The layouts below copy what the
+	   custom page of the team does (see the Layout setting). #probe is an invisible SVG with the same box,
+	   used to ask the browser where a point of the frame is on the screen (a check independent of touch.js). */
+	#stream-image, #probe { position: absolute; left: 0; top: 0; width: 100%; height: 100%; pointer-events: none; }
+	#stream-image { object-fit: contain; background: #000; }
+	#probe { visibility: hidden; }
+	body.enlarge #stream-image, body.enlarge #probe { height: 80%; }
+	body.enlarge #stream-image { object-fit: cover; }
+	body.teamcss #stream-image, body.teamcss #probe { height: 1550px; }
+	body.teamcss #stream-image { object-fit: cover; }
 	.dot { position: absolute; border-radius: 50%; pointer-events: none; }
 	.raw { width: 40px; height: 40px; margin: -20px; border: 2px solid #4ade80; }
 	.sent { width: 14px; height: 14px; margin: -7px; background: #f97316; }
@@ -29,11 +37,13 @@
 <h1>Touch test page</h1>
 <p class="dim">Touch the box with one or two fingers. <span class="ok">Green rings</span> are where the browser says your fingers are,
 <span style="color:#f97316">orange squares</span> are what the touch mode of the PiKVM web interface would send (after converting to the video frame).
-They must be at the same places. The blue strip in the middle of the black video is a phone shown with bars at its sides.</p>
+They must be at the same places. The blue strip in the middle of the black video is a phone shown with bars at its sides.
+The <b>Layout</b> setting copies the layouts of the custom page of the team ("enlarge display" and its always-on CSS),
+where the video is cropped (<code>object-fit: cover</code>). In every layout the squares must stay on the rings.</p>
 
 <div id="stream-box">
-	<div id="video"></div>
-	<div id="phone"></div>
+	<img id="stream-image" alt="">
+	<svg id="probe" viewBox="0 0 1920 1080" preserveAspectRatio="xMidYMid meet"></svg>
 </div>
 
 <div class="row">
@@ -51,6 +61,11 @@ They must be at the same places. The blue strip in the middle of the black video
 		<h2>Settings</h2>
 		<label><input type="checkbox" id="hid-touch-switch" checked> touch mode on</label>
 		<label><input type="checkbox" id="hid-mute-switch"> mute (send nothing)</label><br><br>
+		<label>Layout <select id="layout">
+			<option value="normal">normal (object-fit: contain)</option>
+			<option value="enlarge">enlarge display (cover, height 80%)</option>
+			<option value="teamcss">team CSS always on (cover, height 1550px)</option>
+		</select></label><br><br>
 		<label>phone from <input type="number" id="pl" value="0.3" min="0" max="0.95" step="0.05"> to <input type="number" id="pr" value="0.7" min="0.05" max="1" step="0.05"> of the video width (only drawn)</label><br><br>
 		<button id="clear">Clear log</button>
 		<span id="count" class="dim"></span>
@@ -97,17 +112,36 @@ They must be at the same places. The blue strip in the middle of the black video
 		};
 	};
 
-	const drawAreas = () => {
-		const g = geometry();
-		Object.assign($("video").style, {left: g.x + "px", top: g.y + "px", width: g.width + "px", height: g.height + "px"});
-		const l = parseFloat($("pl").value), r = parseFloat($("pr").value);
-		Object.assign($("phone").style, {
-			left: (g.x + l * g.width) + "px", top: g.y + "px", width: Math.max(r - l, 0.05) * g.width + "px", height: g.height + "px",
-		});
+	// The video frame: black, a blue phone in the middle (between pl and pr of the width), white marks
+	// at the corners of the frame and of the phone
+	const drawFrameImage = () => {
+		const l = parseFloat($("pl").value) * REAL.w, r = Math.max(parseFloat($("pr").value), parseFloat($("pl").value) + 0.05) * REAL.w;
+		const mark = (x, y) => `<rect x="${x - 12}" y="${y - 12}" width="24" height="24" fill="#fff"/>`;
+		const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${REAL.w}" height="${REAL.h}">` +
+			`<rect width="100%" height="100%" fill="#000"/><rect x="${l}" y="0" width="${r - l}" height="${REAL.h}" fill="#34476b"/>` +
+			mark(12, 12) + mark(REAL.w - 12, 12) + mark(12, REAL.h - 12) + mark(REAL.w - 12, REAL.h - 12) +
+			mark(l + 12, 12) + mark(r - 12, 12) + mark(l + 12, REAL.h - 12) + mark(r - 12, REAL.h - 12) +
+			`</svg>`;
+		$("stream-image").src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(svg);
 	};
-	addEventListener("resize", drawAreas);
-	$("pl").oninput = $("pr").oninput = drawAreas;
-	drawAreas();
+	const applyLayout = () => {
+		document.body.classList.toggle("enlarge", $("layout").value === "enlarge");
+		document.body.classList.toggle("teamcss", $("layout").value === "teamcss");
+		// The SVG way of the same fit: meet is contain, slice is cover
+		$("probe").setAttribute("preserveAspectRatio", ($("layout").value === "normal" ? "xMidYMid meet" : "xMidYMid slice"));
+	};
+	// Where a point of the frame (as sent: -32768..32767) is on the screen, asked from the browser itself
+	const toClient = (c) => {
+		const pt = $("probe").createSVGPoint();
+		pt.x = (c.x + 32768) / 65535 * REAL.w;
+		pt.y = (c.y + 32768) / 65535 * REAL.h;
+		const out = pt.matrixTransform($("probe").getScreenCTM());
+		return {"x": out.x, "y": out.y};
+	};
+	$("layout").onchange = applyLayout;
+	$("pl").oninput = $("pr").oninput = drawFrameImage;
+	drawFrameImage();
+	applyLayout();
 
 	// Diagnostics: what does this computer deliver at all
 	const seen = {"touch": 0, "max": 0, "types": new Set(), "mouse": 0};
@@ -151,12 +185,13 @@ They must be at the same places. The blue strip in the middle of the black video
 	const drawSent = (contacts) => {
 		for (const dot of sentDots) { dot.remove(); }
 		sentDots = [];
-		const g = geometry();
+		const rect = box.getBoundingClientRect();
 		for (const c of contacts) {
+			const at = toClient(c);
 			const dot = document.createElement("div");
 			dot.className = "dot sent";
-			dot.style.left = (g.x + (c.x + 32768) / 65535 * (g.width - 1)) + "px";
-			dot.style.top = (g.y + (c.y + 32768) / 65535 * (g.height - 1)) + "px";
+			dot.style.left = (at.x - rect.left) + "px";
+			dot.style.top = (at.y - rect.top) + "px";
 			box.appendChild(dot); sentDots.push(dot);
 		}
 	};
@@ -229,6 +264,8 @@ They must be at the same places. The blue strip in the middle of the black video
 	};
 
 	window.__geometry = geometry;
+	window.__toClient = toClient;
+	window.__setLayout = (name) => { $("layout").value = name; applyLayout(); };
 	window.__seen = seen;
 	window.__ready = true;
 </script>
