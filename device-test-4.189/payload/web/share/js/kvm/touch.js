@@ -25,7 +25,7 @@
 
 import {tools, $} from "../tools.js";
 
-import {TouchSlots, makeContacts} from "./touch_core.js";
+import {TouchSlots, makeContacts, drawnFrame} from "./touch_core.js";
 
 
 // Real multitouch for the target (up to two fingers), instead of turning touches into
@@ -109,18 +109,49 @@ export function Touch(__getGeometry) {
 		}
 		// ev.touches are the fingers which are still down: after the end event the lifted
 		// ones are missing, and that is how the server learns about the lift.
+		// Both the fingers and the frame are in client pixels, so it does not matter which
+		// element the finger is over, nor how the page draws the video.
 		let touches = [];
 		for (let touch of ev.touches) {
-			if (touch.target && touch.target.getBoundingClientRect) {
-				let rect = touch.target.getBoundingClientRect();
-				touches.push({
-					"identifier": touch.identifier,
-					"x": Math.round(touch.clientX - rect.left),
-					"y": Math.round(touch.clientY - rect.top),
-				});
+			touches.push({
+				"identifier": touch.identifier,
+				"x": touch.clientX,
+				"y": touch.clientY,
+			});
+		}
+		__send(makeContacts(__slots, touches, __getFrame(), tools.remap));
+	};
+
+	// The box of the whole video frame on the screen, read from the element which really shows
+	// the video, on every event: a custom page can change it at any moment (object-fit: cover,
+	// another height, full screen). Stream.getGeometry() assumes "contain", so it is used only
+	// for the size of the frame, and as a fallback.
+	var __getFrame = function() {
+		let geo = __getGeometry();
+		let el = __getStreamElement();
+		if (el && geo.real_width > 0 && geo.real_height > 0) {
+			let rect = el.getBoundingClientRect();
+			if (rect.width > 0 && rect.height > 0) {
+				let style = window.getComputedStyle(el);
+				return drawnFrame(
+					rect, style.objectFit,
+					{"width": geo.real_width, "height": geo.real_height},
+					style.objectPosition,
+				);
 			}
 		}
-		__send(makeContacts(__slots, touches, __getGeometry(), tools.remap));
+		let box = $("stream-box").getBoundingClientRect();
+		return {"x": box.left + geo.x, "y": box.top + geo.y, "width": geo.width, "height": geo.height};
+	};
+
+	var __getStreamElement = function() {
+		for (let id of ["stream-video", "stream-image", "stream-canvas"]) {
+			let el = $(id);
+			if (el && !el.classList.contains("hidden")) {
+				return el;
+			}
+		}
+		return null;
 	};
 
 	var __send = function(contacts) {
