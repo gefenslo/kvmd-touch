@@ -138,3 +138,220 @@ export function makeContacts(slots, touches, geo, remap) {
 	contacts.sort((a, b) => a.id - b.id);
 	return contacts;
 }
+
+// Touch as a RELATIVE MOUSE, for targets which accept a mouse but not a touch digitizer (an iPhone).
+// The same gestures as a laptop trackpad, with nothing drawn on the browser side:
+//   one finger drag          moves the pointer (with a little acceleration)
+//   tap                      left click; two taps in a row are a double click
+//   tap, then touch and drag the left button is held while the finger moves (a drag)
+//   hold still for 600 ms    right click
+//   two fingers drag         scroll (wheel); two fingers tap: right click
+// No browser API in here, so it can be tested with node. Every method returns a list of actions:
+//   {"kind": "move", "x", "y"}                 whole mouse counts, may be bigger than 127
+//   {"kind": "button", "button", "state", "delay"}  delay in ms from now (some targets drop a press that
+//                                                    comes too soon after a release)
+//   {"kind": "wheel", "x", "y"}                notches, the sign is the direction of the fingers
+export const TOUCH_MOUSE_DEFAULTS = {
+	"gain": 1.5,            // mouse counts per finger pixel, slow movement
+	"accel": 0.35,          // more gain for a fast finger: gain * (1 + accel * speed), speed in px/ms
+	"maxSpeed": 3,
+	"deadZone": 6,          // px: a finger which moved less than this is still a tap
+	"tapMs": 300,
+	"longPressMs": 600,
+	"tapDragMs": 300,       // touching again within this time after a tap starts a drag
+	"tapDragDistance": 40,
+	"minGapMs": 60,         // the least time between a release and the next press
+	"clickHoldMs": 40,      // how long a click keeps the button pressed
+	"pxPerNotch": 20,       // two fingers: pixels for one wheel notch
+};
+
+export function TouchMouse(options) {
+	var self = this;
+
+	var __o = Object.assign({}, TOUCH_MOUSE_DEFAULTS, options || {});
+	var __fingers = new Map(); // identifier -> {x, y}
+	var __gesture = null;
+	var __last_tap = null; // {t, x, y}
+	var __left_held = false;
+	var __last_up_at = -1e9; // when the last release happens, including the scheduled ones
+	var __rem_x = 0;
+	var __rem_y = 0;
+
+	self.isEmpty = () => (__fingers.size === 0);
+
+	self.start = function(id, x, y, now) {
+		if (__fingers.size >= 2 || __fingers.has(id)) {
+			return []; // The third finger is ignored
+		}
+		__fingers.set(id, {"x": x, "y": y});
+		let out = [];
+		if (__fingers.size === 1) {
+			let drag = (
+				__last_tap !== null
+				&& now - __last_tap.t <= __o.tapDragMs
+				&& Math.hypot(x - __last_tap.x, y - __last_tap.y) <= __o.tapDragDistance
+			);
+			__gesture = {"kind": "one", "t0": now, "ax": x, "ay": y, "lx": x, "ly": y, "lt": now,
+				"moved": false, "long": false, "drag": drag};
+			__rem_x = __rem_y = 0;
+		} else {
+			__release(out, now);
+			let c = __centroid();
+			__gesture = {"kind": "two", "t0": now, "sx": c.x, "sy": c.y, "lx": c.x, "ly": c.y,
+				"moved": false, "rx": 0, "ry": 0};
+			__last_tap = null;
+		}
+		return out;
+	};
+
+	self.move = function(touches, now) {
+		for (let touch of touches) {
+			let finger = __fingers.get(touch.id);
+			if (finger) {
+				finger.x = touch.x;
+				finger.y = touch.y;
+			}
+		}
+		let g = __gesture;
+		if (g === null) {
+			return [];
+		}
+		let out = [];
+		if (g.kind === "one") {
+			let finger = __fingers.values().next().value;
+			if (!g.moved) {
+				if (Math.hypot(finger.x - g.ax, finger.y - g.ay) < __o.deadZone) {
+					return out;
+				}
+				g.moved = true;
+				if (g.drag) {
+					__press(out, "left", now);
+				}
+			}
+			let dx = finger.x - g.lx;
+			let dy = finger.y - g.ly;
+			let speed = Math.min(Math.hypot(dx, dy) / Math.max(1, now - g.lt), __o.maxSpeed);
+			let k = __o.gain * (1 + __o.accel * speed);
+			__rem_x += dx * k;
+			__rem_y += dy * k;
+			g.lx = finger.x;
+			g.ly = finger.y;
+			g.lt = now;
+			let mx = Math.trunc(__rem_x);
+			let my = Math.trunc(__rem_y);
+			__rem_x -= mx;
+			__rem_y -= my;
+			if (mx || my) {
+				out.push({"kind": "move", "x": mx, "y": my});
+			}
+		} else if (g.kind === "two" && __fingers.size === 2) {
+			let c = __centroid();
+			if (!g.moved) {
+				if (Math.hypot(c.x - g.sx, c.y - g.sy) < __o.deadZone) {
+					return out;
+				}
+				g.moved = true;
+			}
+			g.rx += c.x - g.lx;
+			g.ry += c.y - g.ly;
+			g.lx = c.x;
+			g.ly = c.y;
+			let wx = Math.trunc(g.rx / __o.pxPerNotch);
+			let wy = Math.trunc(g.ry / __o.pxPerNotch);
+			g.rx -= wx * __o.pxPerNotch;
+			g.ry -= wy * __o.pxPerNotch;
+			if (wx || wy) {
+				out.push({"kind": "wheel", "x": wx, "y": wy});
+			}
+		}
+		return out;
+	};
+
+	self.end = function(id, now) {
+		if (!__fingers.has(id)) {
+			return [];
+		}
+		__fingers.delete(id);
+		let g = __gesture;
+		let out = [];
+		if (g === null) {
+			return out;
+		}
+		if (g.kind === "one") {
+			if (__left_held) {
+				__release(out, now);
+				__last_tap = null;
+			} else if (!g.moved && !g.long && now - g.t0 <= __o.tapMs) {
+				__click(out, "left", now);
+				__last_tap = {"t": now, "x": g.ax, "y": g.ay};
+			} else {
+				__last_tap = null;
+			}
+			__gesture = null;
+		} else if (g.kind === "two") {
+			if (!g.moved && now - g.t0 <= __o.tapMs) {
+				__click(out, "right", now);
+			}
+			// The finger which is left must not move the pointer
+			__gesture = (__fingers.size > 0 ? {"kind": "drain"} : null);
+		} else if (__fingers.size === 0) {
+			__gesture = null;
+		}
+		return out;
+	};
+
+	// Called a bit after longPressMs from the start of a touch
+	self.tick = function(now) {
+		let g = __gesture;
+		let out = [];
+		if (g !== null && g.kind === "one" && !g.moved && !g.long && now - g.t0 >= __o.longPressMs) {
+			g.long = true;
+			__click(out, "right", now);
+		}
+		return out;
+	};
+
+	// A lost connection, a changed mode: nothing may stay pressed
+	self.cancel = function(now) {
+		let out = [];
+		__release(out, now);
+		__fingers.clear();
+		__gesture = null;
+		__last_tap = null;
+		return out;
+	};
+
+	var __centroid = function() {
+		let x = 0;
+		let y = 0;
+		for (let finger of __fingers.values()) {
+			x += finger.x;
+			y += finger.y;
+		}
+		return {"x": x / __fingers.size, "y": y / __fingers.size};
+	};
+
+	var __pressDelay = (now) => Math.max(0, __last_up_at + __o.minGapMs - now);
+
+	var __press = function(out, button, now) {
+		out.push({"kind": "button", "button": button, "state": true, "delay": __pressDelay(now)});
+		if (button === "left") {
+			__left_held = true;
+		}
+	};
+
+	var __release = function(out, now) {
+		if (__left_held) {
+			__left_held = false;
+			out.push({"kind": "button", "button": "left", "state": false, "delay": 0}); // Never held back
+			__last_up_at = now;
+		}
+	};
+
+	var __click = function(out, button, now) {
+		let delay = __pressDelay(now);
+		out.push({"kind": "button", "button": button, "state": true, "delay": delay});
+		out.push({"kind": "button", "button": button, "state": false, "delay": delay + __o.clickHoldMs});
+		__last_up_at = now + delay + __o.clickHoldMs;
+	};
+}
