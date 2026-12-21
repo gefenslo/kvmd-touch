@@ -60,6 +60,7 @@ where the video is cropped (<code>object-fit: cover</code>). In every layout the
 	<div class="panel">
 		<h2>Settings</h2>
 		<label><input type="checkbox" id="hid-touch-switch" checked> touch mode on</label>
+		<label>mode <select id="touch-mode"><option value="digitizer">digitizer (Android)</option><option value="mouse">relative mouse (iPhone)</option></select></label>
 		<label><input type="checkbox" id="hid-mute-switch"> mute (send nothing)</label><br><br>
 		<label>Layout <select id="layout">
 			<option value="normal">normal (object-fit: contain)</option>
@@ -201,8 +202,16 @@ where the video is cropped (<code>object-fit: cover</code>). In every layout the
 	let count = 0;
 	const t0 = performance.now();
 	window.__messages = [];
+	window.__events = [];
 	const fakeSocket = {
 		"sendHidEvent": (ev) => {
+			if (ev.event_type !== "touch") { // The mouse mode: relative moves, buttons and the wheel
+				window.__events.push(ev);
+				lines.push(`${String(Math.round(performance.now() - t0)).padStart(7)} ms  ${ev.event_type} ${JSON.stringify(ev.event)}`);
+				if (lines.length > 14) { lines.shift(); }
+				$("log").textContent = lines.join("\n");
+				return;
+			}
 			const contacts = ev.event.contacts;
 			count++;
 			window.__messages.push(contacts);
@@ -217,8 +226,11 @@ where the video is cropped (<code>object-fit: cover</code>). In every layout the
 	const wanted = $("hid-touch-switch").checked;  // Touch() sets the switch from the saved setting, so read it first
 	const touch = new Touch(geometry);
 	touch.setSocket(fakeSocket);
+	window.__touchApi = touch;
 	touch.setEnabled(wanted);
 	$("hid-touch-switch").onchange = () => touch.setEnabled($("hid-touch-switch").checked);
+	$("touch-mode").value = touch.getMode() === "mouse" ? "mouse" : "digitizer";
+	$("touch-mode").onchange = () => touch.setMode($("touch-mode").value);
 	$("clear").onclick = () => { lines.length = 0; count = 0; $("log").textContent = ""; $("count").textContent = ""; };
 	// Raw reports with WebHID. Read only: the device is opened and listened to, nothing is sent to it
 	const hidCount = {"n": 0, "ids": new Set(), "times": []};

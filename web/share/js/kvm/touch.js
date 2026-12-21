@@ -25,12 +25,16 @@
 
 import {tools, $} from "../tools.js";
 
-import {TouchSlots, makeContacts, drawnFrame} from "./touch_core.js";
+import {TouchSlots, makeContacts, drawnFrame, TouchMouse} from "./touch_core.js";
 
 
-// Real multitouch for the target (up to two fingers), instead of turning touches into
-// the mouse. Works only with a USB digitizer on the server. Off by default.
-// Turn it on with the switch in the mouse settings, or from the console: pikvmTouch.enable(true)
+// Touch screen mode. Off by default. Two ways, chosen by what the target accepts:
+//   "digitizer": real multitouch (up to two fingers) through a USB digitizer on the server. For Android.
+//   "mouse": the touches are a relative mouse, like a trackpad (see TouchMouse). For an iPhone, which
+//            has no support for a USB digitizer. Needs the relative mouse output of the server.
+// Turn it on with the switch in the mouse settings, or from the console:
+//   pikvmTouch.setMode("digitizer"), pikvmTouch.setMode("mouse"), pikvmTouch.setMode("off")
+// pikvmTouch.enable(true) means the last used mode, "digitizer" by default.
 export function Touch(__getGeometry) {
 	var self = this;
 
@@ -38,11 +42,16 @@ export function Touch(__getGeometry) {
 
 	var __ws = null;
 	var __enabled = false;
+	var __mode = "digitizer"; // The mode when it is on, and the one to come back to
 	var __slots = new TouchSlots();
 	var __sent_any = false; // The last frame sent had fingers in it
+	var __mouse = new TouchMouse();
+	var __mouse_timers = new Set();
+	var __long_press_timer = null;
 
 	var __init__ = function() {
 		__enabled = tools.storage.getBool("hid.touch.enabled", false);
+		__mode = (tools.storage.get("hid.touch.mode", "digitizer") === "mouse" ? "mouse" : "digitizer");
 
 		let el = $("hid-touch-switch"); // The custom pages may not have it
 		if (el) {
@@ -52,6 +61,8 @@ export function Touch(__getGeometry) {
 		window.pikvmTouch = {
 			"enable": (state=true) => self.setEnabled(!!state),
 			"isEnabled": self.isEnabled,
+			"setMode": self.setMode,
+			"getMode": self.getMode,
 		};
 
 		for (let type of ["touchstart", "touchmove", "touchend", "touchcancel"]) {
@@ -63,23 +74,45 @@ export function Touch(__getGeometry) {
 
 	self.isEnabled = () => __enabled;
 
+	// "off", "digitizer" or "mouse"
+	self.getMode = () => (__enabled ? __mode : "off");
+
+	self.setMode = function(mode) {
+		if (mode === "digitizer" || mode === "mouse") {
+			if (__enabled && mode !== __mode) {
+				self.releaseAll(); // Whatever the old mode holds must not stay pressed
+			}
+			__mode = mode;
+			tools.storage.set("hid.touch.mode", mode);
+			__setOn(true);
+		} else {
+			self.setEnabled(false);
+		}
+	};
+
 	self.setEnabled = function(state) {
 		if (!state) {
 			self.releaseAll();
 		}
+		__setOn(state);
+	};
+
+	var __setOn = function(state) {
 		__enabled = state;
 		tools.storage.setBool("hid.touch.enabled", state);
 		let el = $("hid-touch-switch");
 		if (el) {
 			el.checked = state;
 		}
-		tools.info("Touch screen mode:", (state ? "on" : "off"));
+		tools.info("Touch screen mode:", (state ? __mode : "off"));
 	};
 
 	self.setSocket = function(ws) {
 		if (!ws) {
 			__slots.clear();
 			__sent_any = false;
+			__mouse.cancel(performance.now()); // Without a socket a held button can not be released, it is dropped
+			__clearMouse();
 		}
 		__ws = ws;
 	};
@@ -89,6 +122,8 @@ export function Touch(__getGeometry) {
 		if (__sent_any) {
 			__send([]);
 		}
+		__runMouse(__mouse.cancel(performance.now()));
+		__clearMouse();
 	};
 
 	/************************************************************************/
@@ -98,6 +133,10 @@ export function Touch(__getGeometry) {
 			return; // The mouse handlers take it
 		}
 		ev.preventDefault();
+		if (__mode === "mouse") {
+			__mouseHandler(ev);
+			return;
+		}
 		if (ev.type === "touchstart") {
 			for (let touch of ev.changedTouches) {
 				__slots.start(touch.identifier);
@@ -152,6 +191,88 @@ export function Touch(__getGeometry) {
 			}
 		}
 		return null;
+	};
+
+	// Touch as a relative mouse: the fingers go to TouchMouse, which answers with what to send.
+	var __mouseHandler = function(ev) {
+		let now = performance.now();
+		let out = [];
+		if (ev.type === "touchstart") {
+			for (let touch of ev.changedTouches) {
+				out.push(...__mouse.start(touch.identifier, touch.clientX, touch.clientY, now));
+			}
+			if (__long_press_timer === null && ev.touches.length === 1) {
+				// TouchMouse decides if it is a long press, this only wakes it up
+				__long_press_timer = window.setTimeout(() => {
+					__long_press_timer = null;
+					__runMouse(__mouse.tick(performance.now()));
+				}, 650);
+			}
+		} else if (ev.type === "touchmove") {
+			let touches = [];
+			for (let touch of ev.touches) {
+				touches.push({"id": touch.identifier, "x": touch.clientX, "y": touch.clientY});
+			}
+			out.push(...__mouse.move(touches, now));
+		} else { // touchend, touchcancel
+			for (let touch of ev.changedTouches) {
+				out.push(...__mouse.end(touch.identifier, now));
+			}
+		}
+		__runMouse(out);
+	};
+
+	var __runMouse = function(actions) {
+		for (let action of actions) {
+			if (action.kind === "move") {
+				// One event carries a signed byte per axis
+				let x = action.x;
+				let y = action.y;
+				let deltas = [];
+				while (x || y) {
+					let dx = Math.min(Math.max(x, -127), 127);
+					let dy = Math.min(Math.max(y, -127), 127);
+					deltas.push({"x": dx, "y": dy});
+					x -= dx;
+					y -= dy;
+				}
+				__sendMouse("mouse_relative", {"delta": deltas, "squash": true});
+			} else if (action.kind === "wheel") {
+				__sendMouse("mouse_wheel", {"delta": {
+					"x": Math.min(Math.max(action.x, -127), 127),
+					"y": Math.min(Math.max(action.y, -127), 127),
+				}});
+			} else if (action.kind === "button") {
+				let ev = {"button": action.button, "state": action.state};
+				if (action.delay > 0) {
+					let timer = window.setTimeout(() => {
+						__mouse_timers.delete(timer);
+						__sendMouse("mouse_button", ev);
+					}, action.delay);
+					__mouse_timers.add(timer);
+				} else {
+					__sendMouse("mouse_button", ev);
+				}
+			}
+		}
+	};
+
+	var __clearMouse = function() {
+		for (let timer of __mouse_timers) {
+			window.clearTimeout(timer);
+		}
+		__mouse_timers.clear();
+		if (__long_press_timer !== null) {
+			window.clearTimeout(__long_press_timer);
+			__long_press_timer = null;
+		}
+	};
+
+	var __sendMouse = function(type, event) {
+		if (__ws && !$("hid-mute-switch").checked) {
+			tools.debug("Touch mouse:", type, event);
+			__ws.sendHidEvent({"event_type": type, "event": event});
+		}
 	};
 
 	var __send = function(contacts) {

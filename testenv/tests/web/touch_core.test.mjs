@@ -2,7 +2,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-import {TouchSlots, makeContacts, drawnFrame} from "../../../web/share/js/kvm/touch_core.js";
+import {TouchSlots, makeContacts, drawnFrame, TouchMouse} from "../../../web/share/js/kvm/touch_core.js";
 
 // The same as tools.remap in web/share/js/tools.js
 const remap = (value, in_min, in_max, out_min, out_max) => {
@@ -243,4 +243,191 @@ test("frame: switching the layout changes the mapping of the very same finger", 
 	let a = contactAt(normal, 100, 300);
 	let b = contactAt(enlarged, 100, 300);
 	assert.notEqual(a.x, b.x);
+});
+
+// Touch as a relative mouse (for the iPhone)
+const clicks = (actions, button) => actions.filter((a) => a.kind === "button" && a.button === button);
+const pairs = (actions) => actions.map((a) => [a.button, a.state]);
+
+test("mouse: a tap is a left click, press then release", () => {
+	let m = new TouchMouse();
+	assert.deepEqual(m.start(1, 100, 100, 0), []);
+	let out = m.end(1, 80);
+	assert.deepEqual(pairs(out), [["left", true], ["left", false]]);
+	assert.equal(out[0].delay, 0);
+	assert.ok(out[1].delay > out[0].delay);
+	assert.ok(m.isEmpty());
+});
+
+test("mouse: a finger which moves a little is still a tap", () => {
+	let m = new TouchMouse();
+	m.start(1, 100, 100, 0);
+	assert.deepEqual(m.move([{id: 1, x: 103, y: 102}], 20), []);
+	assert.equal(clicks(m.end(1, 90), "left").length, 2);
+});
+
+test("mouse: a slow touch is not a tap", () => {
+	let m = new TouchMouse();
+	m.start(1, 100, 100, 0);
+	assert.deepEqual(m.end(1, 400), []);
+});
+
+test("mouse: dragging moves the pointer and does not click", () => {
+	let m = new TouchMouse();
+	m.start(1, 100, 100, 0);
+	let moves = [];
+	for (let i = 1; i <= 10; i++) {
+		moves.push(...m.move([{id: 1, x: 100 + i * 10, y: 100}], i * 16));
+	}
+	assert.ok(moves.length > 0);
+	assert.ok(moves.every((a) => a.kind === "move" && a.x > 0 && a.y === 0));
+	assert.deepEqual(m.end(1, 200), []);
+});
+
+test("mouse: the movement is smooth, nothing is lost to rounding", () => {
+	let m = new TouchMouse({gain: 1, accel: 0});
+	m.start(1, 0, 0, 0);
+	let sum = m.move([{id: 1, x: 10, y: 0}], 16).reduce((s, a) => s + a.x, 0); // leaves the dead zone
+	for (let i = 0; i < 100; i++) { // 100 steps of 0.4 px: 40 px more
+		let out = m.move([{id: 1, x: 10 + (i + 1) * 0.4, y: 0}], 32 + i * 16);
+		sum += out.reduce((s, a) => s + a.x, 0);
+	}
+	assert.ok(Math.abs(sum - 50) <= 1, `sum ${sum}`);
+});
+
+test("mouse: a fast finger goes further than a slow one", () => {
+	let go = (ms) => {
+		let m = new TouchMouse();
+		m.start(1, 0, 0, 0);
+		let sum = 0;
+		for (let i = 1; i <= 10; i++) {
+			sum += m.move([{id: 1, x: i * 20, y: 0}], i * ms).reduce((s, a) => s + a.x, 0);
+		}
+		return sum;
+	};
+	assert.ok(go(8) > go(80));
+});
+
+test("mouse: a double tap is two clicks", () => {
+	let m = new TouchMouse();
+	m.start(1, 50, 50, 0);
+	m.end(1, 50);
+	m.start(1, 52, 50, 120);
+	let out = m.end(1, 170);
+	assert.deepEqual(pairs(out), [["left", true], ["left", false]]);
+});
+
+test("mouse: a press never comes sooner than the minimum gap after a release", () => {
+	let m = new TouchMouse({minGapMs: 60, clickHoldMs: 40});
+	m.start(1, 0, 0, 0);
+	let first = m.end(1, 10);              // press at 10, release at 50
+	let releaseAt = 10 + first[1].delay;
+	m.start(1, 0, 0, 52);
+	let second = m.end(1, 60);
+	let pressAt = 60 + second[0].delay;
+	assert.ok(pressAt - releaseAt >= 60, `gap ${pressAt - releaseAt}`);
+});
+
+test("mouse: tap, touch again and drag holds the left button", () => {
+	let m = new TouchMouse();
+	m.start(1, 50, 50, 0);
+	m.end(1, 50);
+	m.start(1, 52, 50, 150);
+	let out = m.move([{id: 1, x: 90, y: 50}], 170);
+	assert.deepEqual([out[0].kind, out[0].button, out[0].state], ["button", "left", true]);
+	assert.ok(out.some((a) => a.kind === "move"));
+	assert.deepEqual(pairs(m.end(1, 400)), [["left", false]]);
+});
+
+test("mouse: a second touch which does not move is a second click and not a drag", () => {
+	let m = new TouchMouse();
+	m.start(1, 50, 50, 0);
+	m.end(1, 50);
+	m.start(1, 50, 50, 150);
+	assert.deepEqual(m.move([{id: 1, x: 51, y: 50}], 160), []);
+	assert.equal(clicks(m.end(1, 200), "left").length, 2);
+});
+
+test("mouse: holding still is a right click, and the lift does not add a left click", () => {
+	let m = new TouchMouse();
+	m.start(1, 50, 50, 0);
+	assert.deepEqual(m.tick(300), []);
+	assert.deepEqual(pairs(m.tick(650)), [["right", true], ["right", false]]);
+	assert.deepEqual(m.tick(700), [], "only once");
+	assert.deepEqual(m.end(1, 800), []);
+});
+
+test("mouse: the long press does not fire after the finger moved", () => {
+	let m = new TouchMouse();
+	m.start(1, 50, 50, 0);
+	m.move([{id: 1, x: 90, y: 50}], 100);
+	assert.deepEqual(m.tick(650), []);
+});
+
+test("mouse: two fingers dragging up scroll with the sign of the fingers, the pointer stays", () => {
+	let m = new TouchMouse({pxPerNotch: 20});
+	m.start(1, 100, 300, 0);
+	m.start(2, 160, 300, 5);
+	let all = [];
+	for (let i = 1; i <= 10; i++) {
+		all.push(...m.move([{id: 1, x: 100, y: 300 - i * 20}, {id: 2, x: 160, y: 300 - i * 20}], 5 + i * 16));
+	}
+	assert.ok(all.every((a) => a.kind === "wheel"));
+	assert.equal(all.reduce((s, a) => s + a.y, 0), -10);
+	assert.equal(all.reduce((s, a) => s + a.x, 0), 0);
+	assert.deepEqual(m.end(1, 300), []);
+	assert.deepEqual(m.end(2, 305), []);
+	assert.ok(m.isEmpty());
+});
+
+test("mouse: scrolling sideways works too", () => {
+	let m = new TouchMouse({pxPerNotch: 20});
+	m.start(1, 100, 300, 0);
+	m.start(2, 160, 300, 5);
+	let sum = 0;
+	for (let i = 1; i <= 5; i++) {
+		sum += m.move([{id: 1, x: 100 + i * 20, y: 300}, {id: 2, x: 160 + i * 20, y: 300}], 5 + i * 16)
+			.reduce((s, a) => s + a.x, 0);
+	}
+	assert.equal(sum, 5);
+});
+
+test("mouse: a two finger tap is a right click, the finger which is left does not move the pointer", () => {
+	let m = new TouchMouse();
+	m.start(1, 100, 100, 0);
+	m.start(2, 160, 100, 5);
+	assert.deepEqual(pairs(m.end(1, 80)), [["right", true], ["right", false]]);
+	assert.deepEqual(m.move([{id: 2, x: 200, y: 140}], 100), []);
+	assert.deepEqual(m.end(2, 120), []);
+	assert.ok(m.isEmpty());
+	m.start(3, 10, 10, 500); // and the next single finger works as usual
+	assert.equal(clicks(m.end(3, 540), "left").length, 2);
+});
+
+test("mouse: the second finger releases a drag which was started by the first", () => {
+	let m = new TouchMouse();
+	m.start(1, 50, 50, 0);
+	m.end(1, 50);
+	m.start(1, 52, 50, 150);
+	m.move([{id: 1, x: 90, y: 50}], 170);
+	assert.deepEqual(pairs(m.start(2, 200, 200, 200)), [["left", false]]);
+});
+
+test("mouse: a third finger is ignored", () => {
+	let m = new TouchMouse();
+	m.start(1, 0, 0, 0);
+	m.start(2, 50, 0, 1);
+	assert.deepEqual(m.start(3, 100, 0, 2), []);
+	assert.deepEqual(m.end(3, 10), []);
+});
+
+test("mouse: cancel releases a held button", () => {
+	let m = new TouchMouse();
+	m.start(1, 50, 50, 0);
+	m.end(1, 50);
+	m.start(1, 52, 50, 150);
+	m.move([{id: 1, x: 90, y: 50}], 170);
+	assert.deepEqual(pairs(m.cancel(180)), [["left", false]]);
+	assert.ok(m.isEmpty());
+	assert.deepEqual(m.cancel(190), []);
 });
