@@ -1,0 +1,24 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>touch mode button</title>
+<style>
+	body { font-family: sans-serif; margin: 0; }
+	#navbar { list-style: none; margin: 0; padding: 0; background: #222; height: 40px; overflow: hidden; }
+	#navbar li.right { float: right; }
+	#navbar .menu-item { height: 40px; background: #333; color: #fff; }
+	#stream-box { position: relative; width: 600px; height: 400px; background: #2a2d33; }
+</style></head>
+<body>
+<!-- A page like the custom pages: a navbar, the stream box and the mute switch, and no touch switch -->
+<ul id="navbar"><li class="right"><button class="menu-item">Other button</button></li></ul>
+<div id="stream-box"></div>
+<input type="checkbox" id="hid-mute-switch">
+<script type="module">
+	import {Touch} from "../../../web/share/js/kvm/touch.js";
+	window.__events = [];
+	const geometry = () => ({"x": 0, "y": 0, "width": 600, "height": 400, "real_width": 1920, "real_height": 1080});
+	const touch = new Touch(geometry);
+	touch.setSocket({"sendHidEvent": (ev) => window.__events.push(ev)});
+	window.__touchApi = touch;
+	window.__ready = true;
+</script>
+</body></html>

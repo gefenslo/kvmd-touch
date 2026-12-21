@@ -64,6 +64,7 @@ export function Touch(__getGeometry) {
 			"setMode": self.setMode,
 			"getMode": self.getMode,
 		};
+		__createButton();
 
 		for (let type of ["touchstart", "touchmove", "touchend", "touchcancel"]) {
 			$("stream-box").addEventListener(type, __handler);
@@ -104,7 +105,41 @@ export function Touch(__getGeometry) {
 		if (el) {
 			el.checked = state;
 		}
+		__paintButton();
 		tools.info("Touch screen mode:", (state ? __mode : "off"));
+	};
+
+	// A button in the navbar which goes through the modes: off, Android (digitizer), iPhone (mouse).
+	// The page does not need to know about it, so it works with the custom pages as well, and the
+	// switch in the mouse settings (digitizer only) keeps working next to it.
+	var __createButton = function() {
+		let navbar = $("navbar");
+		if (!navbar || $("touch-mode-btn")) {
+			return;
+		}
+		let li = document.createElement("li");
+		li.className = "right";
+		let button = document.createElement("button");
+		button.id = "touch-mode-btn";
+		button.className = "menu-item";
+		button.title = "Touch screen mode: off, Android (a USB digitizer) or iPhone (a relative mouse)";
+		button.style.cssText = "font-weight: bold; color: white; padding: 0px 15px; border: none; cursor: pointer;";
+		button.addEventListener("click", () => {
+			let next = {"off": "digitizer", "digitizer": "mouse", "mouse": "off"}[self.getMode()];
+			self.setMode(next);
+		});
+		li.appendChild(button);
+		navbar.appendChild(li);
+		__paintButton();
+	};
+
+	var __paintButton = function() {
+		let button = $("touch-mode-btn");
+		if (button) {
+			let mode = self.getMode();
+			button.textContent = {"off": "Touch: off", "digitizer": "Touch: Android", "mouse": "Touch: iPhone"}[mode];
+			button.style.backgroundColor = {"off": "#616161", "digitizer": "#00a844", "mouse": "#0277bd"}[mode];
+		}
 	};
 
 	self.setSocket = function(ws) {
